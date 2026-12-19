@@ -1,0 +1,55 @@
+# PersonalWorker - Phase 1 configuration
+# After editing, run /worker reload (or restart the server).
+
+worker:
+  # {owner} is replaced by the owner's name. & colour codes work.
+  name-format: "&b{owner}'s Worker"
+  # A Minecraft username whose skin new workers use. Leave empty for the default skin.
+  default-skin: ""
+  # true = nothing can hurt the worker. false = it can die and respawns at the dock.
+  invulnerable: true
+  respawn-delay-seconds: 5
+  follow-distance: 4.0
+  follow-teleport-distance: 40.0
+  walk-speed: 1.1
+
+limits:
+  max-workers: 200
+  max-tasks: 10
+  max-collect-amount: 2304
+
+mining:
+  search-radius: 16
+  search-height: 10
+  max-candidates: 40
+  reach: 4.0
+  ticks-per-hardness: 8
+  min-ticks-per-block: 8
+  move-timeout-seconds: 30
+  blacklist-seconds: 120
+  avoid-liquids: true
+  min-tool-durability-left: 5
+
+dock:
+  max-storage-distance: 48
+
+xp:
+  per-block: 1
+  base-level-xp: 100
+  speed-bonus-per-level: 0.03
+  max-speed-bonus: 0.5
+
+performance:
+  # auto = slow down by itself when the server lags.
+  # Or force one of: normal, slow, paused
+  mode: auto
+  tick-interval: 5
+  slow-mspt: 35
+  pause-mspt: 48
+  recover-mspt: 30
+
+gui:
+  default-amount: 64
+
+autosave-seconds: 60
+debug: false

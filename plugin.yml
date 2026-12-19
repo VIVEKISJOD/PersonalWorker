@@ -1,0 +1,18 @@
+name: PersonalWorker
+version: 0.1.0
+main: dev.personalworker.PersonalWorkerPlugin
+api-version: '26.3'
+depend: [Citizens]
+description: Every player gets one personal worker that really walks, mines and delivers.
+commands:
+  worker:
+    description: Control your personal worker
+    usage: /worker help
+    aliases: [aiworker]
+permissions:
+  personalworker.use:
+    description: Use your own worker
+    default: true
+  personalworker.admin:
+    description: Manage every worker on the server
+    default: op

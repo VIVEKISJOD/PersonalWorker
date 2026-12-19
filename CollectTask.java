@@ -1,0 +1,478 @@
+package dev.personalworker;
+
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.inventory.ItemStack;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * "Collect N of a resource". The worker finds real blocks nearby, walks to them,
+ * mines them one by one, keeps the drops in its backpack and delivers to the dock chest.
+ */
+final class CollectTask extends Task {
+    private enum Phase { FIND, MOVE, MINE, DELIVER }
+
+    final Resource resource;
+    final int amount;
+    int goal = -1;
+    int collected;
+    boolean started;
+
+    // temporary state (not saved)
+    private Phase phase = Phase.FIND;
+    private final ArrayDeque<Block> candidates = new ArrayDeque<>();
+    private final Map<Long, Long> blacklist = new HashMap<>();
+    private Block target;
+    private Location stand;
+    private int moveWaited;
+    private int nextCheck = 20;
+    private int moveRetries;
+    private double mineProgress;
+    private int deniedCount;
+
+    CollectTask(Resource resource, int amount) {
+        this.resource = resource;
+        this.amount = amount;
+    }
+
+    static CollectTask load(ConfigurationSection s) {
+        Resource r = Resource.parse(s.getString("resource", ""));
+        if (r == null) {
+            return null;
+        }
+        CollectTask t = new CollectTask(r, Math.max(1, s.getInt("amount", 1)));
+        t.goal = s.getInt("goal", -1);
+        t.collected = s.getInt("collected", 0);
+        t.started = s.getBoolean("started", false);
+        t.paused = s.getBoolean("paused", false);
+        t.pauseReason = s.getString("pause-reason", "");
+        return t;
+    }
+
+    @Override
+    void save(ConfigurationSection s) {
+        s.set("type", "collect");
+        s.set("resource", resource.key);
+        s.set("amount", amount);
+        s.set("goal", goal);
+        s.set("collected", collected);
+        s.set("started", started);
+        s.set("paused", paused);
+        s.set("pause-reason", pauseReason);
+    }
+
+    @Override
+    String describe() {
+        return "Collect " + amount + " " + resource.display;
+    }
+
+    @Override
+    String progress() {
+        return started ? collected + "/" + goal : "not started";
+    }
+
+    @Override
+    Material icon() {
+        return resource.iconMaterial();
+    }
+
+    @Override
+    void reset() {
+        phase = Phase.FIND;
+        candidates.clear();
+        blacklist.clear();
+        target = null;
+        stand = null;
+        moveWaited = 0;
+        nextCheck = 20;
+        moveRetries = 0;
+        mineProgress = 0;
+        deniedCount = 0;
+    }
+
+    // ------------------------------------------------------------------ main loop
+
+    @Override
+    void tick(Worker w, int interval, double work) {
+        Messages msg = w.plugin().messages();
+
+        if (!started) {
+            int have = resource.count(w.backpack()) + w.storageCount(resource);
+            goal = Math.max(0, amount - have);
+            started = true;
+            w.markDirty();
+            if (goal == 0) {
+                w.finishTask(this, msg.raw("extra-already-have"));
+                return;
+            }
+            w.notifyOwner("task-started", "task", describe());
+        }
+
+        if (collected >= goal) {
+            if (phase != Phase.DELIVER) {
+                enterDeliver(w);
+            }
+            deliver(w, interval);
+            return;
+        }
+
+        int slot = -1;
+        if (phase != Phase.DELIVER) {
+            slot = w.bestToolSlot(resource.tool);
+            if (resource.toolRequired && slot < 0) {
+                block(w, msg.raw("reason-need-tool", "tool", resource.tool.label));
+                return;
+            }
+            w.showTool(slot);
+            if (!w.hasRoomFor(resource)) {
+                enterDeliver(w);
+            }
+        }
+
+        switch (phase) {
+            case FIND -> find(w);
+            case MOVE -> move(w, interval);
+            case MINE -> mine(w, work, slot);
+            case DELIVER -> deliver(w, interval);
+        }
+    }
+
+    private void block(Worker w, String reason) {
+        paused = true;
+        pauseReason = reason;
+        w.stopMoving();
+        w.markDirty();
+        w.notifyOwner("task-blocked", "task", describe(), "reason", reason);
+    }
+
+    // ------------------------------------------------------------------ finding blocks
+
+    private void find(Worker w) {
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        if (candidates.isEmpty()) {
+            scan(w, me);
+            if (candidates.isEmpty()) {
+                FileConfiguration c = w.plugin().getConfig();
+                block(w, w.plugin().messages().raw("reason-none-found",
+                        "resource", resource.display, "radius", c.getInt("mining.search-radius", 16)));
+                return;
+            }
+        }
+        while (!candidates.isEmpty()) {
+            Block b = candidates.pollFirst();
+            if (!resource.isBlock(b.getType()) || isBlacklisted(b)) {
+                continue;
+            }
+            Location st = Nav.findStand(b, me, 2);
+            if (st == null) {
+                blacklist(w, b);
+                continue;
+            }
+            target = b;
+            stand = st;
+            phase = Phase.MOVE;
+            moveWaited = 0;
+            nextCheck = 20;
+            moveRetries = 0;
+            w.navigateTo(st);
+            return;
+        }
+    }
+
+    private void scan(Worker w, Location me) {
+        FileConfiguration c = w.plugin().getConfig();
+        int r = c.getInt("mining.search-radius", 16);
+        int h = c.getInt("mining.search-height", 10);
+        int max = c.getInt("mining.max-candidates", 40);
+        World world = me.getWorld();
+        if (world == null) {
+            return;
+        }
+        int cx = me.getBlockX();
+        int cy = me.getBlockY();
+        int cz = me.getBlockZ();
+        int minY = Math.max(world.getMinHeight(), cy - h);
+        int maxY = Math.min(world.getMaxHeight() - 1, cy + h);
+        List<Block> found = new ArrayList<>();
+        for (int x = cx - r; x <= cx + r; x++) {
+            for (int z = cz - r; z <= cz + r; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                    continue;
+                }
+                for (int y = minY; y <= maxY; y++) {
+                    if (resource.isBlock(world.getType(x, y, z))) {
+                        Block b = world.getBlockAt(x, y, z);
+                        if (!isBlacklisted(b) && world.getWorldBorder().isInside(b.getLocation())) {
+                            found.add(b);
+                        }
+                    }
+                }
+            }
+        }
+        found.sort(Comparator.comparingDouble((Block b) -> distSq(b, me)));
+        for (int i = 0; i < found.size() && i < max; i++) {
+            candidates.add(found.get(i));
+        }
+    }
+
+    private static double distSq(Block b, Location me) {
+        double dx = b.getX() + 0.5 - me.getX();
+        double dy = b.getY() + 0.5 - me.getY();
+        double dz = b.getZ() + 0.5 - me.getZ();
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    // ------------------------------------------------------------------ walking
+
+    private void move(Worker w, int interval) {
+        if (target == null || stand == null) {
+            phase = Phase.FIND;
+            return;
+        }
+        if (!resource.isBlock(target.getType())) {
+            w.stopMoving();
+            phase = Phase.FIND;
+            return;
+        }
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        double reach = w.plugin().getConfig().getDouble("mining.reach", 4.0);
+        if (Nav.inReach(me, target, reach)) {
+            w.stopMoving();
+            phase = Phase.MINE;
+            mineProgress = 0;
+            return;
+        }
+        moveWaited += interval;
+        int timeout = w.plugin().getConfig().getInt("mining.move-timeout-seconds", 30) * 20;
+        if (moveWaited > timeout) {
+            blacklist(w, target);
+            w.stopMoving();
+            phase = Phase.FIND;
+            return;
+        }
+        if (moveWaited >= nextCheck && !w.isNavigating()) {
+            if (moveRetries < 2) {
+                moveRetries++;
+                nextCheck = moveWaited + 20;
+                w.navigateTo(stand);
+            } else {
+                blacklist(w, target);
+                phase = Phase.FIND;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ mining
+
+    private void mine(Worker w, double work, int slot) {
+        if (target == null || !resource.isBlock(target.getType())) {
+            phase = Phase.FIND;
+            return;
+        }
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        FileConfiguration c = w.plugin().getConfig();
+        double reach = c.getDouble("mining.reach", 4.0);
+        if (!Nav.inReach(me, target, reach + 0.5)) {
+            phase = Phase.MOVE;
+            moveWaited = 0;
+            nextCheck = 20;
+            moveRetries = 0;
+            w.navigateTo(stand);
+            return;
+        }
+        Messages msg = w.plugin().messages();
+        if (mineProgress == 0) {
+            if (!w.plugin().protection().canBreak(w, target)) {
+                blacklist(w, target);
+                phase = Phase.FIND;
+                deniedCount++;
+                if (deniedCount >= 3) {
+                    block(w, msg.raw("reason-protected"));
+                }
+                return;
+            }
+            if (c.getBoolean("mining.avoid-liquids", true) && Nav.touchesLiquid(target)) {
+                blacklist(w, target);
+                phase = Phase.FIND;
+                return;
+            }
+            ItemStack tool = slot >= 0 ? w.backpack().getItem(slot) : null;
+            Collection<ItemStack> test = tool != null ? target.getDrops(tool) : target.getDrops();
+            if (test.isEmpty() && resource.toolRequired) {
+                blacklist(w, target);
+                block(w, msg.raw("reason-weak-tool", "tool", resource.tool.label));
+                return;
+            }
+        }
+        w.face(target);
+        w.swing();
+        mineProgress += work;
+        double hardness = target.getType().getHardness();
+        double base = Math.max(c.getDouble("mining.min-ticks-per-block", 8),
+                hardness * c.getDouble("mining.ticks-per-hardness", 8));
+        double required = base * w.toolSpeedFactor(slot);
+        if (mineProgress < required) {
+            return;
+        }
+        breakBlock(w, slot);
+    }
+
+    private void breakBlock(Worker w, int slot) {
+        Block b = target;
+        ItemStack tool = slot >= 0 ? w.backpack().getItem(slot) : null;
+        Collection<ItemStack> drops = tool != null ? b.getDrops(tool) : b.getDrops();
+        for (ItemStack d : drops) {
+            if (!w.canFit(d)) {
+                // Not enough room: leave the block alone and go empty the backpack first.
+                enterDeliver(w);
+                return;
+            }
+        }
+        World world = b.getWorld();
+        Location center = b.getLocation().add(0.5, 0.5, 0.5);
+        BlockData data = b.getBlockData();
+        b.setType(Material.AIR, true);
+        world.playSound(center, data.getSoundGroup().getBreakSound(), 1.0f, 0.9f);
+        for (ItemStack d : drops) {
+            Map<Integer, ItemStack> left = w.backpack().addItem(d);
+            for (ItemStack l : left.values()) {
+                world.dropItemNaturally(center, l);
+            }
+            if (resource.isDrop(d.getType())) {
+                collected += d.getAmount();
+            }
+        }
+        w.damageTool(slot);
+        w.addXp(w.plugin().getConfig().getInt("xp.per-block", 1));
+        mineProgress = 0;
+        target = null;
+        deniedCount = 0;
+        phase = Phase.FIND;
+        w.markDirty();
+    }
+
+    // ------------------------------------------------------------------ delivering
+
+    private void enterDeliver(Worker w) {
+        phase = Phase.DELIVER;
+        mineProgress = 0;
+        target = null;
+        stand = null;
+        moveWaited = 0;
+        nextCheck = 20;
+        moveRetries = 0;
+        w.stopMoving();
+    }
+
+    private void deliver(Worker w, int interval) {
+        Messages msg = w.plugin().messages();
+        boolean finished = collected >= goal;
+        Location chest = w.storage();
+        if (chest == null) {
+            if (finished) {
+                w.finishTask(this, msg.raw("extra-in-backpack"));
+            } else {
+                block(w, msg.raw("reason-full-no-storage"));
+            }
+            return;
+        }
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        if (!w.nearStorage(3.5)) {
+            if (stand == null) {
+                if (!LocUtil.sameWorld(me, chest)) {
+                    block(w, msg.raw("reason-storage-unreachable"));
+                    return;
+                }
+                stand = Nav.findStand(chest.getBlock(), me, 2);
+                if (stand == null) {
+                    block(w, msg.raw("reason-storage-unreachable"));
+                    return;
+                }
+                w.navigateTo(stand);
+                moveWaited = 0;
+                nextCheck = 20;
+                moveRetries = 0;
+            }
+            moveWaited += interval;
+            int timeout = w.plugin().getConfig().getInt("mining.move-timeout-seconds", 30) * 20 * 2;
+            if (moveWaited > timeout) {
+                block(w, msg.raw("reason-storage-unreachable"));
+                return;
+            }
+            if (moveWaited >= nextCheck && !w.isNavigating()) {
+                moveRetries++;
+                nextCheck = moveWaited + 20;
+                if (moveRetries > 3) {
+                    block(w, msg.raw("reason-storage-unreachable"));
+                } else {
+                    w.navigateTo(stand);
+                }
+            }
+            return;
+        }
+        w.stopMoving();
+        int moved = w.depositToStorage();
+        if (moved < 0) {
+            block(w, msg.raw("reason-storage-missing"));
+            return;
+        }
+        if (finished) {
+            w.finishTask(this, msg.raw("extra-stored"));
+            return;
+        }
+        if (!w.hasRoomFor(resource)) {
+            block(w, msg.raw("reason-storage-full"));
+            return;
+        }
+        phase = Phase.FIND;
+        stand = null;
+        moveWaited = 0;
+    }
+
+    // ------------------------------------------------------------------ blacklist
+
+    private static long key(Block b) {
+        return ((long) b.getX() & 0x3FFFFFFL) << 38 | ((long) b.getZ() & 0x3FFFFFFL) << 12 | ((long) b.getY() & 0xFFFL);
+    }
+
+    private boolean isBlacklisted(Block b) {
+        Long until = blacklist.get(key(b));
+        if (until == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > until) {
+            blacklist.remove(key(b));
+            return false;
+        }
+        return true;
+    }
+
+    private void blacklist(Worker w, Block b) {
+        long secs = w.plugin().getConfig().getLong("mining.blacklist-seconds", 120);
+        blacklist.put(key(b), System.currentTimeMillis() + secs * 1000L);
+    }
+}
