@@ -45,6 +45,9 @@ enum Resource {
     EMERALD("emerald", "emeralds", "EMERALD", ToolType.PICKAXE, true,
             mats("EMERALD_ORE", "DEEPSLATE_EMERALD_ORE"), mats("EMERALD"),
             "emerald ore"),
+    SAND("sand", "sand", "SAND", ToolType.SHOVEL, false,
+            mats("SAND"), mats("SAND"),
+            "sands"),
     DIRT("dirt", "dirt", "DIRT", ToolType.SHOVEL, false,
             mats("DIRT", "GRASS_BLOCK"), mats("DIRT"),
             "soil", "grass");
@@ -79,6 +82,18 @@ enum Resource {
             }
         }
         return set::contains;
+    }
+
+    /** Height at which this ore is common (-999 = not an underground ore, so look on the surface). */
+    int digY() {
+        return switch (this) {
+            case COAL, COPPER -> 45;
+            case IRON -> 15;
+            case LAPIS -> 0;
+            case GOLD -> -16;
+            case REDSTONE, DIAMOND -> -58;
+            default -> -999;
+        };
     }
 
     boolean isBlock(Material m) {

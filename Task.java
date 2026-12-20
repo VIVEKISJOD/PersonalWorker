@@ -49,6 +49,15 @@ abstract class Task {
         if (type.equals("make")) {
             return MakeTask.load(s);
         }
+        if (type.equals("farm")) {
+            return FarmTask.load(s);
+        }
+        if (type.equals("breed")) {
+            return BreedTask.load(s);
+        }
+        if (type.equals("build")) {
+            return BuildTask.load(s);
+        }
         return null;
     }
 }

@@ -27,6 +27,8 @@ final class MakeTask extends Task {
     final Material target;
     final int amount;
     boolean started;
+    /** true = only count what is in the backpack (used when a build needs materials). */
+    boolean backpackOnly;
     private int lastHave;
 
     private Phase phase = Phase.WORK;
@@ -132,7 +134,7 @@ final class MakeTask extends Task {
     }
 
     private int have(Worker w) {
-        return w.count(target) + w.storageCountOf(target);
+        return w.count(target) + (backpackOnly ? 0 : w.storageCountOf(target));
     }
 
     // ------------------------------------------------------------------ main loop
@@ -148,10 +150,16 @@ final class MakeTask extends Task {
                 w.finishTask(this, msg.raw("extra-already-have"));
                 return;
             }
-            w.notifyOwner("task-started", "task", describe());
+            if (parent == null) {
+                w.notifyOwner("task-started", "task", describe());
+            }
         }
         if (phase == Phase.WORK) {
             if (lastHave >= amount) {
+                if (parent != null) {
+                    w.finishTask(this, "");
+                    return;
+                }
                 phase = Phase.DELIVER;
                 resetStep();
                 current = null;
@@ -194,9 +202,14 @@ final class MakeTask extends Task {
                 child.tick(w, interval, work);
             }
         } else if (current instanceof Planner.Craft c) {
+            w.activity("Crafting " + Recipes.pretty(c.result));
             craft(w, c, interval, work);
         } else if (current instanceof Planner.Smelt s) {
+            w.activity("Smelting " + Recipes.pretty(s.output));
             smelt(w, s, interval);
+        } else if (current instanceof Planner.Place pl) {
+            w.activity("Placing a " + Recipes.pretty(pl.item));
+            placeStation(w, pl.item);
         }
     }
 
@@ -248,6 +261,53 @@ final class MakeTask extends Task {
             }
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------ placing a crafting table / furnace
+
+    private void placeStation(Worker w, Material item) {
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        org.bukkit.World world = me.getWorld();
+        int bx = me.getBlockX();
+        int by = me.getBlockY();
+        int bz = me.getBlockZ();
+        Block spot = null;
+        search:
+        for (int r = 1; r <= 3; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    Block b = world.getBlockAt(bx + dx, by, bz + dz);
+                    if (b.getType().isAir() && world.getBlockAt(bx + dx, by + 1, bz + dz).getType().isAir()
+                            && world.getBlockAt(bx + dx, by - 1, bz + dz).getType().isSolid()) {
+                        spot = b;
+                        break search;
+                    }
+                }
+            }
+        }
+        Messages msg = w.plugin().messages();
+        if (spot == null) {
+            block(w, msg.raw("reason-no-room"));
+            return;
+        }
+        if (!w.plugin().protection().canBreak(w, spot)) {
+            block(w, msg.raw("reason-protected"));
+            return;
+        }
+        if (!w.removeItems(item, 1)) {
+            current = null;
+            return;
+        }
+        spot.setType(item, true);
+        w.progressed();
+        w.addXp(1);
+        current = null;
     }
 
     // ------------------------------------------------------------------ crafting
@@ -305,6 +365,7 @@ final class MakeTask extends Task {
             }
         }
         w.addXp(1);
+        w.progressed();
         return true;
     }
 
@@ -374,6 +435,7 @@ final class MakeTask extends Task {
 
         // WAIT: collect finished items as they appear
         smeltWait += interval;
+        w.progressed();
         ItemStack res = fi.getResult();
         if (!isEmpty(res)) {
             int take = res.getAmount();
@@ -435,6 +497,7 @@ final class MakeTask extends Task {
     // ------------------------------------------------------------------ delivering the finished items
 
     private void deliver(Worker w, int interval) {
+        w.activity("Delivering " + Recipes.pretty(target));
         Messages msg = w.plugin().messages();
         Location chest = w.storage();
         if (chest == null) {

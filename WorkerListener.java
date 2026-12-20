@@ -1,5 +1,7 @@
 package dev.personalworker;
 
+import io.papermc.paper.event.player.AsyncChatEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -25,6 +27,37 @@ final class WorkerListener implements Listener {
 
     WorkerListener(PersonalWorkerPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    /** "worker, follow me" typed in normal chat is sent to the worker instead of the chat. */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onChat(AsyncChatEvent e) {
+        String prefix = plugin.getConfig().getString("chat.prefix", "worker");
+        if (prefix == null || prefix.isBlank()) {
+            return;
+        }
+        String text = PlainTextComponentSerializer.plainText().serialize(e.message()).trim();
+        String low = text.toLowerCase();
+        String pf = prefix.toLowerCase();
+        if (!(low.startsWith(pf + ",") || low.startsWith(pf + ":") || low.startsWith(pf + " "))) {
+            return;
+        }
+        Player p = e.getPlayer();
+        if (!p.hasPermission("personalworker.use")) {
+            return;
+        }
+        e.setCancelled(true);
+        String cmd = text.substring(prefix.length()).replaceFirst("^[,:\\s]+", "");
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            Worker w = plugin.manager().get(p.getUniqueId());
+            if (w == null) {
+                plugin.messages().send(p, "no-worker");
+            } else if (cmd.isBlank()) {
+                plugin.messages().send(p, "usage-say");
+            } else {
+                plugin.say(p, w, cmd);
+            }
+        });
     }
 
     @EventHandler

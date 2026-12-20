@@ -78,6 +78,20 @@ final class Worker {
     private int walkFails;
     private Material shownHand;
     private boolean chunksNotified;
+    // Phase 3 state
+    String activity = "Idle";
+    boolean wantChunks;
+    boolean panel = true;
+    CombatMode combat = CombatMode.PASSIVE;
+    LivingEntity combatTarget;
+    int combatScan;
+    int attackCooldown;
+    int pickupDelay;
+    long nextPatrolMs;
+    Build.Pending pending;
+    Location guardPost;
+    private long lastProgressMs = System.currentTimeMillis();
+    private int stallResets;
 
     Worker(PersonalWorkerPlugin plugin, UUID owner, String ownerName) {
         this.plugin = plugin;
@@ -184,8 +198,9 @@ final class Worker {
     }
 
     private void afterSpawn() {
-        float speed = (float) plugin.getConfig().getDouble("worker.walk-speed", 1.1);
+        float speed = (float) plugin.getConfig().getDouble("worker.walk-speed", 1.6);
         npc.getNavigator().getDefaultParameters().speedModifier(speed);
+        npc.getNavigator().getDefaultParameters().range((float) plugin.getConfig().getDouble("worker.path-range", 80));
         shownHand = null;
         walkIssued = false;
         walkFails = 0;
@@ -256,12 +271,73 @@ final class Worker {
                 m = it.getType();
             }
         }
-        if (m == shownHand) {
+        showHand(m);
+    }
+
+    void showHand(Material m) {
+        if (!isSpawned() || m == shownHand) {
             return;
         }
         shownHand = m;
         Equipment eq = npc.getOrAddTrait(Equipment.class);
         eq.set(Equipment.EquipmentSlot.HAND, new ItemStack(m));
+    }
+
+    /** Tasks call this whenever they really get something done (the stall watchdog resets). */
+    void progressed() {
+        lastProgressMs = System.currentTimeMillis();
+        stallResets = 0;
+    }
+
+    /** Drops cheap mining leftovers on the ground to make room in the backpack. */
+    void dumpJunk(Resource keep) {
+        Location where = location();
+        if (where == null) {
+            return;
+        }
+        for (int i = 0; i < backpack.getSize(); i++) {
+            ItemStack it = backpack.getItem(i);
+            if (it == null) {
+                continue;
+            }
+            String n = it.getType().name();
+            boolean junk = n.equals("COBBLESTONE") || n.equals("DIRT") || n.equals("GRAVEL") || n.equals("ANDESITE")
+                    || n.equals("DIORITE") || n.equals("GRANITE") || n.equals("COBBLED_DEEPSLATE") || n.equals("TUFF")
+                    || n.equals("DEEPSLATE") || n.equals("FLINT") || n.equals("SAND") || n.equals("ROTTEN_FLESH")
+                    || n.equals("BONE") || n.equals("STRING") || n.equals("SPIDER_EYE") || n.equals("GUNPOWDER");
+            if (junk && (keep == null || !keep.isDrop(it.getType()))) {
+                where.getWorld().dropItemNaturally(where, it);
+                backpack.setItem(i, null);
+            }
+        }
+    }
+
+    void activity(String text) {
+        activity = text;
+    }
+
+    void followEntity(Entity e) {
+        if (isSpawned() && e != null) {
+            npc.getNavigator().setTarget(e, false);
+        }
+    }
+
+    /** Slot of the best sword (or axe) in the backpack, or -1. */
+    int bestWeaponSlot() {
+        int best = -1;
+        int bestDmg = 0;
+        for (int i = 0; i < backpack.getSize(); i++) {
+            ItemStack it = backpack.getItem(i);
+            if (it == null) {
+                continue;
+            }
+            int d = Combat.weaponDamage(it.getType());
+            if (d > bestDmg) {
+                bestDmg = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     // ------------------------------------------------------------------ messages
@@ -295,7 +371,29 @@ final class Worker {
         lastLocation = location();
 
         Task active = activeTask();
-        boolean needChunks = active != null && ownerFar();
+        long nowMs = System.currentTimeMillis();
+        if (active != lastActive) {
+            lastProgressMs = nowMs;
+        }
+        if (active != null && plugin.performance().factor() > 0) {
+            long stall = plugin.getConfig().getLong("worker.stall-seconds", 45) * 1000L;
+            if (nowMs - lastProgressMs > stall) {
+                lastProgressMs = nowMs;
+                stallResets++;
+                active.reset();
+                stopMoving();
+                if (stallResets >= 3) {
+                    stallResets = 0;
+                    Player po = owner();
+                    if (po != null) {
+                        teleportTo(po.getLocation());
+                    }
+                }
+                notifyOwner("stall-retry");
+            }
+        }
+        boolean needChunks = active != null && (ownerFar() || wantChunks);
+        wantChunks = false;
         if (!plugin.keeper().update(this, lastLocation, needChunks)) {
             if (!chunksNotified) {
                 chunksNotified = true;
@@ -312,6 +410,17 @@ final class Worker {
             }
             stopMoving();
             lastActive = active;
+        }
+        if (active == null) {
+            activity = switch (mode) {
+                case FOLLOW -> "Following " + ownerName;
+                case HOME -> "Walking to my dock";
+                case GOTO -> "Walking to you";
+                case IDLE -> "Waiting";
+            };
+        }
+        if (combat != CombatMode.PASSIVE && plugin.combat().tick(this, interval)) {
+            return;
         }
         if (active != null) {
             double f = plugin.performance().factor();
@@ -716,25 +825,58 @@ final class Worker {
 
     /** Moves everything except tools and food into the dock chest. Returns items moved, or -1 if the chest can't be used. */
     int depositToStorage() {
+        return depositToStorage(false, java.util.Set.of());
+    }
+
+    /**
+     * @param includeFood also deposit food (farm products)
+     * @param reserve     item types of which the worker keeps 32 for itself (for example seeds to replant)
+     */
+    int depositToStorage(boolean includeFood, java.util.Set<Material> reserve) {
         Container c = storageContainer();
         if (c == null) {
             return -1;
         }
         Inventory chest = c.getInventory();
         int moved = 0;
+        Map<Material, Integer> kept = new java.util.HashMap<>();
         for (int i = 0; i < backpack.getSize(); i++) {
             ItemStack it = backpack.getItem(i);
-            if (it == null || it.getType().isAir() || isKeepItem(it.getType())) {
+            if (it == null || it.getType().isAir()) {
                 continue;
             }
-            int before = it.getAmount();
-            Map<Integer, ItemStack> left = chest.addItem(it.clone());
+            Material mat = it.getType();
+            boolean keep = isKeepItem(mat) && !(includeFood && mat.isEdible() && !mat.name().endsWith("_SWORD"));
+            if (keep) {
+                continue;
+            }
+            int keepAmount = 0;
+            if (reserve.contains(mat)) {
+                int already = kept.getOrDefault(mat, 0);
+                keepAmount = Math.min(32 - already, it.getAmount());
+                kept.merge(mat, keepAmount, Integer::sum);
+            }
+            if (keepAmount >= it.getAmount()) {
+                continue;
+            }
+            int before = it.getAmount() - keepAmount;
+            ItemStack moving = it.clone();
+            moving.setAmount(before);
+            Map<Integer, ItemStack> left = chest.addItem(moving);
             if (left.isEmpty()) {
-                backpack.setItem(i, null);
+                if (keepAmount > 0) {
+                    ItemStack stay = it.clone();
+                    stay.setAmount(keepAmount);
+                    backpack.setItem(i, stay);
+                } else {
+                    backpack.setItem(i, null);
+                }
                 moved += before;
             } else {
                 ItemStack rest = left.values().iterator().next();
-                backpack.setItem(i, rest);
+                ItemStack stay = it.clone();
+                stay.setAmount(keepAmount + rest.getAmount());
+                backpack.setItem(i, stay);
                 moved += before - rest.getAmount();
             }
         }
@@ -833,7 +975,15 @@ final class Worker {
      */
     Block findStation(Predicate<Material> kind, boolean emptyFurnaceOnly, boolean checkProtection) {
         Location me = location();
-        Location centre = (dock != null && me != null && LocUtil.sameWorld(dock, me)) ? dock : me;
+        Block found = findStationAround(me, me, kind, emptyFurnaceOnly, checkProtection);
+        if (found == null && dock != null && me != null && LocUtil.sameWorld(dock, me)) {
+            found = findStationAround(dock, me, kind, emptyFurnaceOnly, checkProtection);
+        }
+        return found;
+    }
+
+    private Block findStationAround(Location centre, Location me, Predicate<Material> kind,
+                                    boolean emptyFurnaceOnly, boolean checkProtection) {
         if (centre == null || centre.getWorld() == null) {
             return null;
         }
@@ -919,6 +1069,25 @@ final class Worker {
         return !LocUtil.sameWorld(me, ol) || me.distanceSquared(ol) > near * near;
     }
 
+    /** Lines for the side panel (kept short so they fit on screen). */
+    List<String> panelLines() {
+        List<String> out = new ArrayList<>();
+        Task t = activeTask();
+        String task = t == null ? "none" : t.describe();
+        if (task.length() > 26) {
+            task = task.substring(0, 25) + "~";
+        }
+        String act = activity.length() > 26 ? activity.substring(0, 25) + "~" : activity;
+        out.add("&7Doing: &f" + act);
+        out.add("&7Task: &f" + task);
+        out.add("&7Progress: &f" + (t == null ? "-" : t.progress()));
+        out.add("&7Queue: &f" + tasks.size() + " &7Pack: &f" + usedSlots() + "/27");
+        out.add("&7Mode: &f" + mode.name().toLowerCase() + "&7/&f" + combat.name().toLowerCase());
+        Location l = location();
+        out.add("&7At: &f" + (l == null ? "-" : LocUtil.fmt(l)));
+        return out;
+    }
+
     // ------------------------------------------------------------------ XP and levels
 
     int level() {
@@ -964,7 +1133,8 @@ final class Worker {
             state = "idle";
         }
         out.add("&7State: &f" + state);
-        out.add("&7Mode: &f" + mode.name().toLowerCase());
+        out.add("&7Doing: &f" + activity);
+        out.add("&7Mode: &f" + mode.name().toLowerCase() + " &8/ &fcombat " + combat.name().toLowerCase());
         out.add("&7Level: &f" + level() + " &8(" + xp + " xp)");
         out.add("&7Location: &f" + LocUtil.fmt(location()));
         out.add("&7Dock: &f" + LocUtil.fmt(dock));

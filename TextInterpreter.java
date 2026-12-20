@@ -1,6 +1,7 @@
 package dev.personalworker;
 
 import org.bukkit.Material;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 
 import java.util.Locale;
@@ -8,20 +9,17 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Built-in understanding of simple sentences ("collect 64 coal", "follow me").
- * It works with no internet and no API key. Free AI chat is planned for a later phase.
+ * Built-in understanding of simple sentences ("collect 64 coal", "follow me", "build a castle").
+ * It works with no internet and no API key. The optional free AI can be turned on in config.yml.
  */
 final class TextInterpreter {
     private static final Pattern COLLECT = Pattern.compile(
-            "^(?:please |can you |could you )?(?:collect|get|gather|mine|bring me|bring|fetch|chop|cut|harvest|find)"
+            "^(?:please |can you |could you )?(?:collect|get|gather|mine|bring me|bring|fetch|chop|cut|find)"
                     + " (?:me )?(?:(\\d+) )?(.+)$");
     private static final Pattern MAKE = Pattern.compile(
             "^(?:please |can you |could you )?(?:make|craft|smelt|cook|create|produce)"
                     + " (?:me )?(?:(\\d+) )?(.+)$");
-    private static final String[] NOT_BUILT = {
-            "build", "farm", "fish", "protect", "guard", "defend", "attack",
-            "organize", "organise", "sort", "breed", "feed", "plant", "patrol"
-    };
+    private static final String[] NOT_BUILT = {"fish", "organize", "organise", "sort", "trade"};
 
     private TextInterpreter() {
     }
@@ -52,9 +50,9 @@ final class TextInterpreter {
             Actions.status(p, w);
             return;
         }
-        if (t.contains("cancel all") || t.contains("cancel everything") || t.contains("clear tasks")) {
-            w.cancelAll();
-            w.chat(m.raw("say-cancelled"));
+        if (t.contains("cancel all") || t.contains("cancel everything") || t.contains("clear tasks")
+                || t.contains("clear all") || t.contains("clear everything")) {
+            Actions.clearTasks(p, w);
             return;
         }
         for (String word : NOT_BUILT) {
@@ -62,6 +60,67 @@ final class TextInterpreter {
                 w.chat(m.raw("say-not-built", "feature", word));
                 return;
             }
+        }
+        if (t.contains("iron tools") || t.contains("gear up") || t.contains("make your own tools")) {
+            Actions.gear(p, w);
+            return;
+        }
+        if (has(t, "build")) {
+            String design = null;
+            for (String d : Build.allDesigns(plugin)) {
+                if (t.contains(d.toLowerCase(Locale.ROOT))) {
+                    design = d;
+                    break;
+                }
+            }
+            if (t.contains("house") || t.contains("home") || t.contains("hut")) {
+                design = design == null ? "cottage" : design;
+            }
+            if (design == null) {
+                w.chat(m.raw("say-build-what", "list", String.join(", ", Build.allDesigns(plugin))));
+                return;
+            }
+            int tier = t.contains("mega") ? 4 : t.contains("large") || t.contains("big") ? 3
+                    : t.contains("medium") ? 2 : 1;
+            Build.prepare(p, w, design, tier, "");
+            return;
+        }
+        if (has(t, "farm") || has(t, "harvest") || has(t, "replant")) {
+            String crop = FarmTask.parseCrop(t.replace("farm", "").replace("harvest", "").replace("all the", "all")
+                    .replace("the", "").trim());
+            Actions.addFarm(p, w, crop == null ? "all" : crop);
+            w.chat(m.raw("say-ok"));
+            return;
+        }
+        if (has(t, "breed") || has(t, "feed")) {
+            EntityType animal = null;
+            for (String a : new String[]{"cow", "sheep", "pig", "chicken"}) {
+                if (t.contains(a)) {
+                    animal = BreedTask.parseAnimal(a);
+                }
+            }
+            if (animal == null) {
+                w.chat(m.raw("usage-breed"));
+                return;
+            }
+            Actions.addBreed(p, w, animal, 1);
+            return;
+        }
+        if (has(t, "guard") && !t.contains("stop guard")) {
+            if (t.contains("body")) {
+                Actions.setCombat(p, w, CombatMode.BODYGUARD);
+            } else {
+                Actions.guard(p, w);
+            }
+            return;
+        }
+        if (has(t, "bodyguard") || t.contains("protect me") || t.contains("protect my")) {
+            Actions.setCombat(p, w, CombatMode.BODYGUARD);
+            return;
+        }
+        if (t.contains("stop guard") || t.contains("be passive") || t.contains("stop fighting")) {
+            Actions.setCombat(p, w, CombatMode.PASSIVE);
+            return;
         }
 
         Matcher mk = MAKE.matcher(t);

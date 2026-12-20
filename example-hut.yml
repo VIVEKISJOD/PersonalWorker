@@ -1,0 +1,13 @@
+# Example blueprint. Copy this file, rename it and change it: /worker build example-hut
+# palette: a letter for each block.   layers: one entry per level from the floor up.
+# Each level is a list of rows. The FIRST row is the front (door side). '.' leaves a block alone, '_' clears it.
+palette:
+  S: COBBLESTONE
+  W: OAK_PLANKS
+  G: GLASS
+layers:
+  - ["WWWWW", "WWWWW", "WWWWW", "WWWWW", "WWWWW"]
+  - ["SS_SS", "S___S", "S___S", "S___S", "SSSSS"]
+  - ["SS_SS", "S___S", "G___G", "S___S", "SSGSS"]
+  - ["SSSSS", "S___S", "S___S", "S___S", "SSSSS"]
+  - ["WWWWW", "WWWWW", "WWWWW", "WWWWW", "WWWWW"]

@@ -14,6 +14,9 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
     private Laptop laptop;
     private Gui gui;
     private ChunkKeeper keeper;
+    private Combat combat;
+    private Panel panel;
+    private AiClient ai;
 
     @Override
     public void onEnable() {
@@ -32,6 +35,10 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
         performance = new PerformanceMonitor(this);
         gui = new Gui(this);
         keeper = new ChunkKeeper(this);
+        combat = new Combat(this);
+        panel = new Panel(this);
+        ai = new AiClient(this);
+        copyExampleBlueprint();
         manager = new WorkerManager(this);
 
         getServer().getPluginManager().registerEvents(new WorkerListener(this), this);
@@ -46,6 +53,7 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
 
         performance.start();
         manager.start();
+        panel.start();
         getLogger().info("PersonalWorker enabled.");
     }
 
@@ -53,6 +61,9 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
     public void onDisable() {
         if (manager != null) {
             manager.stop();
+        }
+        if (panel != null) {
+            panel.stop();
         }
         if (keeper != null) {
             keeper.releaseAll();
@@ -97,5 +108,38 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
 
     ChunkKeeper keeper() {
         return keeper;
+    }
+
+    Combat combat() {
+        return combat;
+    }
+
+    Panel panel() {
+        return panel;
+    }
+
+    /** One sentence from the owner: the free AI (if turned on) or the built-in understanding. */
+    void say(Player p, Worker w, String text) {
+        Runnable builtIn = () -> TextInterpreter.handle(this, p, w, text);
+        if (ai.enabled()) {
+            ai.interpret(p, w, text, builtIn);
+        } else {
+            builtIn.run();
+        }
+    }
+
+    private void copyExampleBlueprint() {
+        java.io.File dir = new java.io.File(getDataFolder(), "blueprints");
+        if (dir.exists()) {
+            return;
+        }
+        dir.mkdirs();
+        try (java.io.InputStream in = getResource("example-hut.yml")) {
+            if (in != null) {
+                java.nio.file.Files.copy(in, new java.io.File(dir, "example-hut.yml").toPath());
+            }
+        } catch (java.io.IOException ex) {
+            getLogger().warning("Could not write the example blueprint: " + ex.getMessage());
+        }
     }
 }

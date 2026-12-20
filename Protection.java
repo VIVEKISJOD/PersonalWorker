@@ -33,6 +33,15 @@ final class Protection {
         return !ev.isCancelled();
     }
 
+    /** Can this player build at this spot? (asked the same way as a block break) */
+    boolean canBuildAt(Player p, Block block) {
+        BlockBreakEvent ev = new BlockBreakEvent(block, p);
+        ev.setDropItems(false);
+        ev.setExpToDrop(0);
+        Bukkit.getPluginManager().callEvent(ev);
+        return !ev.isCancelled();
+    }
+
     boolean canOpen(Player p, Block block) {
         PlayerInteractEvent ev = new PlayerInteractEvent(p, Action.RIGHT_CLICK_BLOCK, null, block, BlockFace.UP);
         Bukkit.getPluginManager().callEvent(ev);

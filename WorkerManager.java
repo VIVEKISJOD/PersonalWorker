@@ -177,6 +177,7 @@ final class WorkerManager {
         }
         w.despawn();
         w.wantSpawned = false;
+        plugin.panel().hide(p);
         store.save(w);
     }
 }

@@ -1,40 +1,29 @@
-# PersonalWorker (Phase 1 + 2A)
+# PersonalWorker (final build)
 
-Every player gets one personal worker (a Citizens NPC) that really walks, mines and delivers.
+Every player gets one personal worker (a Citizens NPC) that really walks, mines, crafts, farms, fights and builds.
 
 ## Needs
 - Paper 26.3 server, Java 25
-- Citizens (free): https://ci.citizensnpcs.co/job/Citizens2/ (use a build for 26.3)
+- Citizens (free): https://ci.citizensnpcs.co/job/Citizens2/ (a 26.3 build)
 
 ## Install
-1. Put `Citizens` and `PersonalWorker-0.1.0.jar` in the server's `plugins` folder.
-2. Restart the server. `/plugins` should show both in green.
-3. `/worker create`, then hold the Worker Control Laptop and right-click.
+1. Put `Citizens` and `PersonalWorker-0.3.0.jar` in the server's `plugins` folder, restart.
+2. `/worker create`, then hold the Worker Control Laptop and right-click it.
+3. In chat you can also type: `worker, collect 64 coal` (no slash).
 
-## Built in Phase 1
-Worker per player, laptop + menus, /worker commands, dock + dock chest, 27-slot saved backpack,
-follow / stay / home / come, respawn, task queue (pause, resume, cancel, reorder, urgent),
-collecting wood, stone, coal, raw iron/copper/gold, redstone, lapis, diamond, emerald, dirt,
-tool choice + durability, delivery to the dock chest, protection-plugin check, XP/levels,
-simple lag slow-down, simple sentence understanding (`/worker say ...`), admin commands, saving.
+## What it does
+- Mining: finds blocks nearby, explores, and DIGS DOWN / TUNNELS to find ores (coal, iron, copper, gold, redstone, lapis, diamond).
+- Makes its own tools (up to iron) and its own crafting table / furnace if there is none. `/worker gear` = iron pickaxe, axe, shovel, sword.
+- `/worker make <item> <n>`: mines, smelts, crafts. 
+- Farming (`/worker farm`) with replanting, sugar cane, cactus, bamboo, melon, pumpkin; breeding (`/worker breed cow`).
+- Guard: `/worker guard` stands at your spot (5 block radius) and fights hostile mobs. `/worker combat bodyguard` follows you and protects you.
+- Building: `/worker build cottage|tower|mansion|castle [small|medium|large|mega] [wood]`, then `confirm`. Your own blueprints: plugins/PersonalWorker/blueprints/.
+- Info panel on the right side of the screen (`/worker panel on|off`). Minecraft cannot show it on the left.
+- `/worker clear` (or the red TNT button) cancels ALL tasks.
+- Optional free AI (Gemini): set `ai.enabled: true` and `ai.api-key` in config.yml.
 
-## Not built yet
-Smelting and crafting, farming, building, combat, working while the owner is offline,
-friends/permissions sharing, free AI chat, digging tunnels to buried ores, skin list (use `/worker skin <name>`).
-
-## If the build or server fails
-Send the red error text (GitHub: Actions > failed run > red step, or the server console).
-- "Unsupported api version": in plugin.yml change `api-version: '26.3'` to `'26.1'`.
-
-## Added in Phase 2A
-- `/worker make <item> <amount>` (also "collect 64 iron ingots"): plans real steps - mines raw materials,
-  smelts in a furnace near the dock, crafts at a crafting table near the dock. Needs a crafting table /
-  empty furnace within `crafting.station-radius` (16) blocks of the dock. Crafts that fit 2x2 need no table.
-- Exploring: if nothing is found nearby the worker walks on (up to `explore.max-distance`, default 300) and looks again.
-- Chunk tickets: a worker far from you keeps its surrounding chunks loaded (hard limit `chunks.max-total`).
-- Lag limiter is OFF by default (`performance.mode: normal`). Set `auto` to turn it on.
-
-## Still not built (Phase 2B and later)
-Farming, combat modes, working while you are offline, building, free AI chat, friends,
-digging tunnels to buried ores, taking ingredients out of the dock chest.
-If the server stops while a furnace is smelting, the items stay in that furnace (take them out yourself).
+## Not built / limits
+Fishing and kelp farms, interior decoration, material substitution questions, city districts,
+working while you are offline, friends sharing, taking ingredients out of the dock chest.
+If walking fails the worker can jump to the next spot (config: teleport-when-stuck). Turn it off if you prefer.
+If the server stops while a furnace is smelting, the items stay in that furnace.

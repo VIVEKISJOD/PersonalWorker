@@ -24,7 +24,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * walks to them, mines them one by one, keeps the drops in its backpack and delivers to the dock chest.
  */
 final class CollectTask extends Task {
-    private enum Phase { FIND, MOVE, MINE, DELIVER, EXPLORE }
+    private enum Phase { FIND, MOVE, MINE, DELIVER, EXPLORE, DIG }
 
     final Resource resource;
     final int amount;
@@ -52,6 +52,18 @@ final class CollectTask extends Task {
     private int exploreFails;
     private int chunkWait;
     private boolean exploreAnnounced;
+    private final StuckDetector stuck = new StuckDetector();
+    // digging for ores
+    private boolean digMode;
+    private boolean tunnelTarget;
+    private int digDx;
+    private int digDz;
+    private int digTargetY;
+    private int digTunnel;
+    private int digTurns;
+    private Location digGoal;
+    // making its own pickaxe
+    private MakeTask toolChild;
 
     CollectTask(Resource resource, int amount) {
         this.resource = resource;
@@ -117,6 +129,22 @@ final class CollectTask extends Task {
         exploreFails = 0;
         chunkWait = 0;
         exploreAnnounced = false;
+        stuck.reset();
+        digMode = false;
+        tunnelTarget = false;
+        digDx = 0;
+        digDz = 0;
+        digTunnel = 0;
+        digTurns = 0;
+        digGoal = null;
+        toolChild = null;
+    }
+
+    @Override
+    void childFinished(Task c) {
+        if (c == toolChild) {
+            toolChild = null;
+        }
     }
 
     // ------------------------------------------------------------------ main loop
@@ -159,10 +187,26 @@ final class CollectTask extends Task {
         if (phase != Phase.DELIVER) {
             slot = w.bestToolSlot(resource.tool);
             if (resource.toolRequired && slot < 0) {
-                block(w, msg.raw("reason-need-tool", "tool", resource.tool.label));
+                if (toolChild == null) {
+                    Material tm = w.plugin().getConfig().getBoolean("tools.auto-craft", true) ? toolMaterial(w) : null;
+                    if (tm == null) {
+                        block(w, msg.raw("reason-need-tool", "tool", resource.tool.label));
+                        return;
+                    }
+                    toolChild = new MakeTask(tm, 1);
+                    toolChild.parent = this;
+                    toolChild.backpackOnly = true;
+                    w.notifyOwner("making-tool", "tool", Recipes.pretty(tm));
+                }
+                w.activity("Making my own " + resource.tool.label);
+                toolChild.tick(w, interval, work);
                 return;
             }
+            toolChild = null;
             w.showTool(slot);
+            if (w.backpack().firstEmpty() == -1) {
+                w.dumpJunk(resource);
+            }
             if (!w.hasRoomFor(resource)) {
                 if (parent != null) {
                     block(w, msg.raw("reason-backpack-full"));
@@ -172,12 +216,21 @@ final class CollectTask extends Task {
             }
         }
 
+        w.activity(switch (phase) {
+            case FIND -> "Looking for " + resource.display;
+            case MOVE -> "Walking to " + resource.display;
+            case MINE -> "Mining " + resource.display;
+            case DELIVER -> "Delivering to my chest";
+            case EXPLORE -> "Exploring for " + resource.display;
+            case DIG -> "Digging for " + resource.display;
+        });
         switch (phase) {
             case FIND -> find(w);
             case MOVE -> move(w, interval);
             case MINE -> mine(w, work, slot);
             case DELIVER -> deliver(w, interval);
             case EXPLORE -> explore(w, interval);
+            case DIG -> dig(w, interval, slot);
         }
     }
 
@@ -211,6 +264,8 @@ final class CollectTask extends Task {
             }
             target = b;
             stand = st;
+            digMode = false;
+            tunnelTarget = false;
             phase = Phase.MOVE;
             moveWaited = 0;
             nextCheck = 20;
@@ -269,8 +324,16 @@ final class CollectTask extends Task {
         FileConfiguration c = w.plugin().getConfig();
         Messages msg = w.plugin().messages();
         World world = me.getWorld();
-        if (!c.getBoolean("explore.enabled", true) || world == null
-                || world.getEnvironment() != World.Environment.NORMAL) {
+        if (world == null || world.getEnvironment() != World.Environment.NORMAL) {
+            block(w, msg.raw("reason-none-found", "resource", resource.display,
+                    "radius", c.getInt("mining.search-radius", 16)));
+            return;
+        }
+        if (resource.digY() != -999 && c.getBoolean("dig.enabled", true)) {
+            startDig(w, me);
+            return;
+        }
+        if (!c.getBoolean("explore.enabled", true)) {
             block(w, msg.raw("reason-none-found", "resource", resource.display,
                     "radius", c.getInt("mining.search-radius", 16)));
             return;
@@ -294,6 +357,7 @@ final class CollectTask extends Task {
         if (me == null) {
             return;
         }
+        w.wantChunks = true;
         FileConfiguration c = w.plugin().getConfig();
         Messages msg = w.plugin().messages();
         double max = c.getDouble("explore.max-distance", 300);
@@ -330,12 +394,22 @@ final class CollectTask extends Task {
             exploreFails = 0;
             exploreTarget = null;
             w.stopMoving();
+            w.progressed();
             candidates.clear();
             phase = Phase.FIND;
             return;
         }
         moveWaited += interval;
         int timeout = c.getInt("explore.step-timeout-seconds", 40) * 20;
+        if (stuck.update(me, interval, 60)) {
+            stuck.reset();
+            if (c.getBoolean("explore.teleport-when-stuck", true)) {
+                w.teleportTo(exploreTarget);
+            } else {
+                exploreStepFailed(w);
+            }
+            return;
+        }
         if (moveWaited > timeout) {
             exploreStepFailed(w);
         } else if (moveWaited >= nextCheck && !w.isNavigating()) {
@@ -366,6 +440,7 @@ final class CollectTask extends Task {
             int x = (int) Math.floor(me.getX() + Math.cos(a) * step);
             int z = (int) Math.floor(me.getZ() + Math.sin(a) * step);
             if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                world.getChunkAtAsync(x >> 4, z >> 4, true); // ask the server to load it; try again next time
                 continue;
             }
             if (!world.getWorldBorder().isInside(new Location(world, x, me.getY(), z))) {
@@ -383,6 +458,207 @@ final class CollectTask extends Task {
             return new Location(world, x + 0.5, y + 1, z + 0.5);
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------ digging for ores
+
+    /** Which pickaxe the worker should make for itself (never lower than the ore needs). */
+    private Material toolMaterial(Worker w) {
+        if (resource.tool != ToolType.PICKAXE) {
+            return null;
+        }
+        Material cfg = Material.matchMaterial(w.plugin().getConfig().getString("tools.min-pickaxe", "IRON_PICKAXE"));
+        int level = Planner.harvestNeeded(resource);
+        if (cfg != null) {
+            level = Math.max(level, Worker.harvestLevel(cfg.name()));
+        }
+        return Planner.toolFor(ToolType.PICKAXE, level);
+    }
+
+    private void startDig(Worker w, Location me) {
+        FileConfiguration c = w.plugin().getConfig();
+        World world = me.getWorld();
+        if (digDx == 0 && digDz == 0) {
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            int[] d = dirs[ThreadLocalRandom.current().nextInt(4)];
+            digDx = d[0];
+            digDz = d[1];
+        }
+        digTargetY = Math.max(world.getMinHeight() + 4, Math.min(world.getMaxHeight() - 10, resource.digY()));
+        if (anchor == null) {
+            anchor = me.clone();
+        }
+        digMode = true;
+        phase = Phase.DIG;
+        digGoal = null;
+        moveWaited = 0;
+        if (!exploreAnnounced) {
+            exploreAnnounced = true;
+            w.notifyOwner("digging", "resource", resource.display);
+        }
+    }
+
+    private void turn(Worker w) {
+        int t = digDx;
+        digDx = -digDz;
+        digDz = t;
+        digTurns++;
+        digTunnel = 0;
+        digGoal = null;
+        if (digTurns > 14) {
+            block(w, w.plugin().messages().raw("reason-dig-done", "resource", resource.display));
+        }
+    }
+
+    private Block findOreNear(Location me, int radius, double reach) {
+        World world = me.getWorld();
+        int cx = me.getBlockX();
+        int cy = me.getBlockY();
+        int cz = me.getBlockZ();
+        Block best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    int x = cx + dx;
+                    int y = cy + dy;
+                    int z = cz + dz;
+                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) {
+                        continue;
+                    }
+                    if (!world.isChunkLoaded(x >> 4, z >> 4) || !resource.isBlock(world.getType(x, y, z))) {
+                        continue;
+                    }
+                    Block b = world.getBlockAt(x, y, z);
+                    if (isBlacklisted(b) || !Nav.inReach(me, b, reach)) {
+                        continue;
+                    }
+                    double d = dx * dx + dy * dy + dz * dz;
+                    if (d < bestD) {
+                        bestD = d;
+                        best = b;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private void dig(Worker w, int interval, int slot) {
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        FileConfiguration c = w.plugin().getConfig();
+        Messages msg = w.plugin().messages();
+        w.wantChunks = true;
+        double max = c.getDouble("explore.max-distance", 1000);
+        if (anchor != null && LocUtil.sameWorld(anchor, me) && me.distanceSquared(anchor) > max * max) {
+            block(w, msg.raw("reason-explore-limit", "resource", resource.display, "max", (int) max));
+            return;
+        }
+        if (slot < 0) {
+            block(w, msg.raw("reason-need-tool", "tool", resource.tool.label));
+            return;
+        }
+        if (digGoal != null) {
+            double dx = digGoal.getX() - me.getX();
+            double dz = digGoal.getZ() - me.getZ();
+            double dy = digGoal.getY() - me.getY();
+            if (dx * dx + dz * dz < 0.7 && Math.abs(dy) < 1.3) {
+                digGoal = null;
+                stuck.reset();
+                w.progressed();
+                return;
+            }
+            moveWaited += interval;
+            if (moveWaited >= 10 && !w.isNavigating()) {
+                w.navigateTo(digGoal);
+            }
+            if (stuck.update(me, interval, 40) || moveWaited > 160) {
+                w.teleportTo(digGoal);
+                digGoal = null;
+                stuck.reset();
+            }
+            return;
+        }
+        Block ore = findOreNear(me, c.getInt("dig.ore-scan-radius", 5), c.getDouble("mining.reach", 4.0));
+        if (ore != null) {
+            target = ore;
+            stand = null;
+            tunnelTarget = false;
+            phase = Phase.MINE;
+            mineProgress = 0;
+            return;
+        }
+        digStep(w, me, c);
+    }
+
+    private void digStep(Worker w, Location me, FileConfiguration c) {
+        World world = me.getWorld();
+        int x = me.getBlockX();
+        int y = me.getBlockY();
+        int z = me.getBlockZ();
+        if (digTunnel >= c.getInt("dig.max-tunnel", 100)) {
+            turn(w);
+            return;
+        }
+        int dy = Math.abs(digTargetY - y) > 2 ? (digTargetY < y ? -1 : 1) : 0;
+        int qx = x + digDx;
+        int qz = z + digDz;
+        int qy = y + dy;
+        if (qy <= world.getMinHeight() + 1 || qy >= world.getMaxHeight() - 4) {
+            turn(w);
+            return;
+        }
+        if (!world.isChunkLoaded(qx >> 4, qz >> 4)) {
+            return; // wait for the chunk
+        }
+        List<Block> need = new ArrayList<>();
+        need.add(world.getBlockAt(qx, qy, qz));
+        need.add(world.getBlockAt(qx, qy + 1, qz));
+        if (dy < 0) {
+            need.add(world.getBlockAt(qx, qy + 2, qz));
+        }
+        if (dy > 0) {
+            need.add(world.getBlockAt(x, y + 2, z));
+        }
+        Block floor = world.getBlockAt(qx, qy - 1, qz);
+        String fn = floor.getType().name();
+        boolean danger = floor.isLiquid() || fn.equals("MAGMA_BLOCK") || fn.equals("CACTUS") || fn.contains("FIRE");
+        for (Block b : need) {
+            if (b.isLiquid() || Nav.touchesLiquid(b)) {
+                danger = true;
+            }
+        }
+        if (!floor.getType().isSolid() && !world.getBlockAt(qx, qy - 2, qz).getType().isSolid()) {
+            danger = true;
+        }
+        if (danger) {
+            turn(w);
+            return;
+        }
+        for (Block b : need) {
+            if (!b.isPassable()) {
+                if (b.getType().getHardness() < 0) {
+                    turn(w);
+                    return;
+                }
+                target = b;
+                stand = null;
+                tunnelTarget = true;
+                mineProgress = 0;
+                phase = Phase.MINE;
+                return;
+            }
+        }
+        digGoal = new Location(world, qx + 0.5, qy, qz + 0.5);
+        moveWaited = 0;
+        stuck.reset();
+        w.navigateTo(digGoal);
+        if (dy == 0) {
+            digTunnel++;
+        }
     }
 
     // ------------------------------------------------------------------ walking
@@ -404,12 +680,20 @@ final class CollectTask extends Task {
         double reach = w.plugin().getConfig().getDouble("mining.reach", 4.0);
         if (Nav.inReach(me, target, reach)) {
             w.stopMoving();
+            w.progressed();
             phase = Phase.MINE;
             mineProgress = 0;
             return;
         }
         moveWaited += interval;
         int timeout = w.plugin().getConfig().getInt("mining.move-timeout-seconds", 30) * 20;
+        if (stuck.update(me, interval, 60)) {
+            stuck.reset();
+            if (w.plugin().getConfig().getBoolean("mining.teleport-when-stuck", true)) {
+                w.teleportTo(stand);
+                return;
+            }
+        }
         if (moveWaited > timeout) {
             blacklist(w, target);
             w.stopMoving();
@@ -430,9 +714,14 @@ final class CollectTask extends Task {
 
     // ------------------------------------------------------------------ mining
 
+    private Phase afterMine() {
+        return digMode ? Phase.DIG : Phase.FIND;
+    }
+
     private void mine(Worker w, double work, int slot) {
-        if (target == null || !resource.isBlock(target.getType())) {
-            phase = Phase.FIND;
+        if (target == null || (tunnelTarget ? target.getType().isAir() : !resource.isBlock(target.getType()))) {
+            tunnelTarget = false;
+            phase = afterMine();
             return;
         }
         Location me = w.location();
@@ -442,6 +731,11 @@ final class CollectTask extends Task {
         FileConfiguration c = w.plugin().getConfig();
         double reach = c.getDouble("mining.reach", 4.0);
         if (!Nav.inReach(me, target, reach + 0.5)) {
+            if (stand == null) {
+                tunnelTarget = false;
+                phase = afterMine();
+                return;
+            }
             phase = Phase.MOVE;
             moveWaited = 0;
             nextCheck = 20;
@@ -453,7 +747,13 @@ final class CollectTask extends Task {
         if (mineProgress == 0) {
             if (!w.plugin().protection().canBreak(w, target)) {
                 blacklist(w, target);
-                phase = Phase.FIND;
+                boolean wasTunnel = tunnelTarget;
+                tunnelTarget = false;
+                phase = afterMine();
+                if (wasTunnel) {
+                    turn(w);
+                    return;
+                }
                 deniedCount++;
                 if (deniedCount >= 3) {
                     block(w, msg.raw("reason-protected"));
@@ -462,12 +762,24 @@ final class CollectTask extends Task {
             }
             if (c.getBoolean("mining.avoid-liquids", true) && Nav.touchesLiquid(target)) {
                 blacklist(w, target);
-                phase = Phase.FIND;
+                boolean wasTunnel = tunnelTarget;
+                tunnelTarget = false;
+                phase = afterMine();
+                if (wasTunnel) {
+                    turn(w);
+                }
                 return;
             }
             ItemStack tool = slot >= 0 ? w.backpack().getItem(slot) : null;
             Collection<ItemStack> test = tool != null ? target.getDrops(tool) : target.getDrops();
-            if (test.isEmpty() && resource.toolRequired) {
+            if (tunnelTarget && test.isEmpty() && target.getType().getHardness() != 0) {
+                blacklist(w, target);
+                tunnelTarget = false;
+                phase = afterMine();
+                turn(w);
+                return;
+            }
+            if (!tunnelTarget && test.isEmpty() && resource.toolRequired) {
                 blacklist(w, target);
                 block(w, msg.raw("reason-weak-tool", "tool", resource.tool.label));
                 return;
@@ -519,7 +831,9 @@ final class CollectTask extends Task {
         mineProgress = 0;
         target = null;
         deniedCount = 0;
-        phase = Phase.FIND;
+        tunnelTarget = false;
+        phase = afterMine();
+        w.progressed();
         w.markDirty();
     }
 
@@ -591,6 +905,7 @@ final class CollectTask extends Task {
             block(w, msg.raw("reason-storage-missing"));
             return;
         }
+        w.progressed();
         if (finished) {
             w.finishTask(this, msg.raw("extra-stored"));
             return;

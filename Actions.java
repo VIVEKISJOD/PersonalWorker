@@ -107,6 +107,67 @@ final class Actions {
         return true;
     }
 
+    static void clearTasks(Player p, Worker w) {
+        int n = w.tasks.size();
+        w.cancelAll();
+        w.plugin().messages().send(p, "tasks-cleared", "count", n);
+    }
+
+    static void setCombat(Player p, Worker w, CombatMode mode) {
+        w.combat = mode;
+        w.combatTarget = null;
+        w.plugin().messages().send(p, "combat-set", "mode", mode.name().toLowerCase());
+    }
+
+    /** The worker stands guard at the player's position and fights hostile mobs within a few blocks. */
+    static void guard(Player p, Worker w) {
+        w.guardPost = p.getLocation().clone();
+        w.combat = CombatMode.GUARD;
+        w.combatTarget = null;
+        w.gotoLocation = p.getLocation().clone();
+        w.setMode(Worker.Mode.GOTO);
+        w.plugin().messages().send(p, "guard-set", "radius",
+                (int) w.plugin().getConfig().getDouble("combat.guard-radius", 5), "pos", LocUtil.fmt(w.guardPost));
+    }
+
+    static boolean addFarm(Player p, Worker w, String crop) {
+        FarmTask t = new FarmTask(crop);
+        if (!w.addTask(t, false)) {
+            w.plugin().messages().send(p, "task-queue-full", "max", w.plugin().getConfig().getInt("limits.max-tasks", 10));
+            return false;
+        }
+        w.plugin().messages().send(p, "task-added", "task", t.describe(), "pos", w.tasks.indexOf(t) + 1);
+        return true;
+    }
+
+    static boolean addBreed(Player p, Worker w, org.bukkit.entity.EntityType type, int pairs) {
+        BreedTask t = new BreedTask(type, pairs);
+        if (!w.addTask(t, false)) {
+            w.plugin().messages().send(p, "task-queue-full", "max", w.plugin().getConfig().getInt("limits.max-tasks", 10));
+            return false;
+        }
+        w.plugin().messages().send(p, "task-added", "task", t.describe(), "pos", w.tasks.indexOf(t) + 1);
+        return true;
+    }
+
+    /** Queues an iron pickaxe, axe, shovel and sword. The worker finds and makes everything itself. */
+    static void gear(Player p, Worker w) {
+        for (String n : new String[]{"IRON_PICKAXE", "IRON_AXE", "IRON_SHOVEL", "IRON_SWORD"}) {
+            Material m = Material.matchMaterial(n);
+            if (m != null && w.count(m) == 0) {
+                addMake(p, w, m, 1, false);
+            }
+        }
+    }
+
+    static void togglePanel(Player p, Worker w, Boolean on) {
+        w.panel = on != null ? on : !w.panel;
+        if (!w.panel) {
+            w.plugin().panel().hide(p);
+        }
+        w.plugin().messages().send(p, w.panel ? "panel-on" : "panel-off");
+    }
+
     static void status(Player p, Worker w) {
         Messages msg = w.plugin().messages();
         msg.sendPlain(p, "status-header", "owner", w.ownerName);

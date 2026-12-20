@@ -47,6 +47,9 @@ final class Gui {
     private static final int SLOT_DOCK = 20;
     private static final int SLOT_CHEST = 21;
     private static final int SLOT_CLEAR_CHEST = 22;
+    private static final int SLOT_COMBAT = 17;
+    private static final int SLOT_CLEAR = 23;
+    private static final int SLOT_PANEL = 24;
     private static final int SLOT_CLOSE = 26;
     private static final int SLOT_BACK = 22;
 
@@ -92,6 +95,11 @@ final class Gui {
         inv.setItem(SLOT_DOCK, icon(Material.RED_BED, "&eSet dock here", List.of("&7Uses the spot where you stand.")));
         inv.setItem(SLOT_CHEST, icon(Material.BARREL, "&eSet dock chest", List.of("&7Look at a chest or barrel first,", "&7then click here.")));
         inv.setItem(SLOT_CLEAR_CHEST, icon(Material.HOPPER, "&7Clear dock chest", List.of("&7Items stay in my backpack.")));
+        inv.setItem(SLOT_COMBAT, icon(Material.IRON_SWORD, "&cCombat: " + w.combat.name().toLowerCase(),
+                List.of("&7Click to change:", "&7passive > bodyguard > guard", "&7Guard = stands at the spot where", "&7you click 'Guard here' (/worker guard).")));
+        inv.setItem(SLOT_CLEAR, icon(Material.TNT, "&cClear ALL tasks", List.of("&7Stops and removes every task.")));
+        inv.setItem(SLOT_PANEL, icon(Material.COMPASS, "&bInfo panel: " + (w.panel ? "on" : "off"),
+                List.of("&7Shows what I'm doing on the side", "&7of your screen. Click to toggle.")));
         inv.setItem(SLOT_CLOSE, icon(Material.ARROW, "&7Close", List.of()));
     }
 
@@ -114,6 +122,7 @@ final class Gui {
         if (w.tasks.isEmpty()) {
             inv.setItem(4, icon(Material.PAPER, "&7The queue is empty", List.of("&7Add tasks from the main menu.")));
         }
+        inv.setItem(21, icon(Material.TNT, "&cClear ALL tasks", List.of("&7Stops and removes every task.")));
         inv.setItem(SLOT_BACK, icon(Material.ARROW, "&7Back", List.of()));
     }
 
@@ -127,6 +136,8 @@ final class Gui {
                             "&eRight-click: &7urgent (do it first)",
                             "&8Exact amounts: /worker collect " + r.key + " <amount>")));
         }
+        inv.setItem(12, icon(Material.WHEAT, "&fFarm all crops",
+                List.of("&7Harvest ripe crops, replant,", "&7cut sugar cane, melons, pumpkins.", "&eClick: add to queue")));
         inv.setItem(SLOT_BACK, icon(Material.ARROW, "&7Back", List.of()));
     }
 
@@ -173,6 +184,23 @@ final class Gui {
                 Actions.clearStorage(p, w);
                 render(h, w);
             }
+            case SLOT_COMBAT -> {
+                CombatMode next = switch (w.combat) {
+                    case PASSIVE -> CombatMode.BODYGUARD;
+                    case BODYGUARD -> CombatMode.GUARD;
+                    case GUARD -> CombatMode.PASSIVE;
+                };
+                Actions.setCombat(p, w, next);
+                render(h, w);
+            }
+            case SLOT_CLEAR -> {
+                Actions.clearTasks(p, w);
+                render(h, w);
+            }
+            case SLOT_PANEL -> {
+                Actions.togglePanel(p, w, null);
+                render(h, w);
+            }
             case SLOT_CLOSE -> p.closeInventory();
             default -> {
             }
@@ -182,6 +210,11 @@ final class Gui {
     private void clickTasks(Player p, Worker w, MenuHolder h, int slot, ClickType click) {
         if (slot == SLOT_BACK) {
             open(p, w, Type.MAIN);
+            return;
+        }
+        if (slot == 21) {
+            Actions.clearTasks(p, w);
+            render(h, w);
             return;
         }
         int pos = slot + 1;
@@ -210,6 +243,10 @@ final class Gui {
             return;
         }
         Resource[] all = Resource.values();
+        if (slot == 12) {
+            Actions.addFarm(p, w, "all");
+            return;
+        }
         if (slot < 0 || slot >= all.length) {
             return;
         }

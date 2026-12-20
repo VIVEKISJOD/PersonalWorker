@@ -6,7 +6,7 @@
 
   <groupId>dev.personalworker</groupId>
   <artifactId>PersonalWorker</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <packaging>jar</packaging>
   <name>PersonalWorker</name>
 
@@ -60,6 +60,7 @@
           <include>plugin.yml</include>
           <include>config.yml</include>
           <include>messages.yml</include>
+          <include>example-hut.yml</include>
         </includes>
       </resource>
     </resources>

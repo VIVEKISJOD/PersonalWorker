@@ -1,5 +1,5 @@
 name: PersonalWorker
-version: 0.2.0
+version: 0.3.0
 main: dev.personalworker.PersonalWorkerPlugin
 api-version: '26.3'
 depend: [Citizens]

@@ -80,6 +80,47 @@ final class Nav {
         return best;
     }
 
+    /** Like findStand, but never the column of the block itself (so the worker doesn't stand where it must build). */
+    static Location findStandAvoiding(Block around, Location from, int radius) {
+        World world = around.getWorld();
+        boolean sameWorld = from != null && world.equals(from.getWorld());
+        Location best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                for (int dy = -radius; dy <= radius; dy++) {
+                    int x = around.getX() + dx;
+                    int y = around.getY() + dy;
+                    int z = around.getZ() + dz;
+                    if (y <= world.getMinHeight() || y >= world.getMaxHeight() - 2) {
+                        continue;
+                    }
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                        continue;
+                    }
+                    if (!standable(world.getBlockAt(x, y, z))) {
+                        continue;
+                    }
+                    double d = 0;
+                    if (sameWorld) {
+                        double ddx = x + 0.5 - from.getX();
+                        double ddy = y - from.getY();
+                        double ddz = z + 0.5 - from.getZ();
+                        d = ddx * ddx + ddy * ddy + ddz * ddz;
+                    }
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = new Location(world, x + 0.5, y, z + 0.5);
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
     /** True if the block centre is within 'reach' blocks of the worker's eyes. */
     static boolean inReach(Location me, Block b, double reach) {
         if (me == null || !b.getWorld().equals(me.getWorld())) {

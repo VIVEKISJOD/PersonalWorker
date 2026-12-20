@@ -16,7 +16,7 @@ import java.util.Locale;
 final class WorkerCommand implements TabExecutor {
     private static final List<String> SUBS = List.of(
             "help", "create", "laptop", "status", "follow", "stay", "home", "come", "dock", "storage",
-            "collect", "make", "urgent", "tasks", "pause", "resume", "cancel", "top", "say", "skin", "backpack",
+            "collect", "make", "farm", "breed", "guard", "combat", "build", "gear", "clear", "panel", "designs", "urgent", "tasks", "pause", "resume", "cancel", "top", "say", "skin", "backpack",
             "reload", "admin");
 
     private final PersonalWorkerPlugin plugin;
@@ -100,6 +100,43 @@ final class WorkerCommand implements TabExecutor {
             }
             case "collect" -> collect(p, w, rest, false);
             case "make", "craft", "smelt" -> make(p, w, rest, false);
+            case "gear" -> Actions.gear(p, w);
+            case "clear" -> Actions.clearTasks(p, w);
+            case "guard" -> Actions.guard(p, w);
+            case "panel" -> {
+                Boolean on = rest.length == 0 ? null : rest[0].equalsIgnoreCase("on") ? Boolean.TRUE
+                        : rest[0].equalsIgnoreCase("off") ? Boolean.FALSE : null;
+                Actions.togglePanel(p, w, on);
+            }
+            case "combat" -> {
+                CombatMode cm = rest.length == 0 ? null : CombatMode.parse(rest[0]);
+                if (cm == null) {
+                    msg.send(p, "usage-combat");
+                } else {
+                    Actions.setCombat(p, w, cm);
+                }
+            }
+            case "farm" -> {
+                String crop = FarmTask.parseCrop(String.join(" ", rest));
+                if (crop == null) {
+                    msg.send(p, "unknown-crop", "list", FarmTask.cropList());
+                } else {
+                    Actions.addFarm(p, w, crop);
+                }
+            }
+            case "breed" -> {
+                if (rest.length == 0 || BreedTask.parseAnimal(rest[0]) == null) {
+                    msg.send(p, "usage-breed");
+                } else {
+                    int pairs = 1;
+                    if (rest.length > 1 && rest[1].matches("\\d+")) {
+                        pairs = Math.max(1, Math.min(8, Integer.parseInt(rest[1])));
+                    }
+                    Actions.addBreed(p, w, BreedTask.parseAnimal(rest[0]), pairs);
+                }
+            }
+            case "designs" -> msg.send(p, "build-designs", "list", String.join(", ", Build.allDesigns(plugin)));
+            case "build" -> build(p, w, rest);
             case "urgent" -> {
                 if (rest.length > 0 && rest[0].equalsIgnoreCase("collect")) {
                     collect(p, w, Arrays.copyOfRange(rest, 1, rest.length), true);
@@ -118,7 +155,7 @@ final class WorkerCommand implements TabExecutor {
                 if (rest.length == 0) {
                     msg.send(p, "usage-say");
                 } else {
-                    TextInterpreter.handle(plugin, p, w, String.join(" ", rest));
+                    plugin.say(p, w, String.join(" ", rest));
                 }
             }
             case "skin" -> {
@@ -189,6 +226,46 @@ final class WorkerCommand implements TabExecutor {
             return;
         }
         Actions.addCollect(p, w, r, amount, urgent);
+    }
+
+    private void build(Player p, Worker w, String[] args) {
+        Messages msg = plugin.messages();
+        if (args.length == 0) {
+            msg.send(p, "usage-build", "list", String.join(", ", Build.allDesigns(plugin)));
+            return;
+        }
+        String first = args[0].toLowerCase(Locale.ROOT);
+        switch (first) {
+            case "confirm", "yes", "start" -> {
+                Build.confirm(p, w);
+                return;
+            }
+            case "cancel", "no" -> {
+                Build.cancelPending(p, w);
+                return;
+            }
+            case "preview" -> {
+                if (w.pending == null) {
+                    msg.send(p, "build-nothing");
+                } else {
+                    Build.preview(p, w.pending, null);
+                }
+                return;
+            }
+            default -> {
+            }
+        }
+        int tier = 1;
+        String wood = "";
+        for (int i = 1; i < args.length; i++) {
+            int t = Build.parseTier(args[i]);
+            if (t > 0) {
+                tier = t;
+            } else {
+                wood = args[i];
+            }
+        }
+        Build.prepare(p, w, first, tier, wood);
     }
 
     private void make(Player p, Worker w, String[] args, boolean urgent) {
@@ -350,6 +427,15 @@ final class WorkerCommand implements TabExecutor {
                 }
             }
             case "dock" -> options.add("set");
+            case "combat" -> options.addAll(List.of("passive", "bodyguard", "guard"));
+            case "farm" -> options.addAll(List.of("all", "wheat", "carrot", "potato", "beetroot", "sugarcane", "cactus",
+                    "bamboo", "melon", "pumpkin"));
+            case "breed" -> options.addAll(List.of("cow", "sheep", "pig", "chicken"));
+            case "panel" -> options.addAll(List.of("on", "off"));
+            case "build" -> {
+                options.addAll(Build.allDesigns(plugin));
+                options.addAll(List.of("confirm", "cancel", "preview", "small", "medium", "large", "mega"));
+            }
             case "storage" -> options.addAll(List.of("set", "clear"));
             case "pause", "resume", "cancel" -> options.add("all");
             case "admin" -> {

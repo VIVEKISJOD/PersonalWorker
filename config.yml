@@ -11,7 +11,9 @@ worker:
   respawn-delay-seconds: 5
   follow-distance: 4.0
   follow-teleport-distance: 40.0
-  walk-speed: 1.1
+  walk-speed: 1.6
+  path-range: 80           # how far Citizens may search for a path
+  stall-seconds: 45        # if nothing gets done for this long, the task restarts itself
 
 limits:
   max-workers: 200
@@ -19,12 +21,13 @@ limits:
   max-collect-amount: 2304
 
 mining:
-  search-radius: 16
-  search-height: 10
-  max-candidates: 40
+  search-radius: 32
+  search-height: 14
+  max-candidates: 60
   reach: 4.0
-  ticks-per-hardness: 8
-  min-ticks-per-block: 8
+  ticks-per-hardness: 6
+  min-ticks-per-block: 6
+  teleport-when-stuck: true   # if walking fails, jump to the spot next to the block
   move-timeout-seconds: 30
   blacklist-seconds: 120
   avoid-liquids: true
@@ -36,8 +39,9 @@ dock:
 # When nothing is found nearby the worker walks on and looks again.
 explore:
   enabled: true
-  max-distance: 300        # blocks from the dock (or where the task started)
+  max-distance: 1000       # blocks from the dock (or where the task started)
   step: 24                 # how far it walks before looking again
+  teleport-when-stuck: true # if walking to the next spot fails, jump there (keeps the task moving)
   max-failures: 12
   step-timeout-seconds: 40
 
@@ -47,7 +51,17 @@ chunks:
   max-total: 100           # hard limit for ALL workers together
   near-owner-distance: 64  # closer than this to you: nothing extra is loaded
 
+tools:
+  auto-craft: true         # the worker makes its own tools when it has none
+  min-pickaxe: IRON_PICKAXE
+
+dig:
+  enabled: true            # ores that are not on the surface: dig down and tunnel to find them
+  max-tunnel: 100          # blocks in one direction before it turns
+  ore-scan-radius: 5
+
 crafting:
+  auto-place-stations: true  # it crafts and places its own crafting table / furnace if there is none
   station-radius: 16       # crafting tables and furnaces must be within this of the dock
   ticks-per-craft: 10
   max-replans: 80
@@ -73,3 +87,44 @@ gui:
 
 autosave-seconds: 60
 debug: false
+
+farming:
+  radius: 24
+  height: 6
+  ticks-per-block: 6
+
+breeding:
+  radius: 24
+  max-per-type: 16        # no breeding when this many are already around
+
+combat:
+  bodyguard-radius: 10
+  guard-radius: 5          # a guard stays this close to its post
+  xp-per-kill: 3
+  attack-cooldown-ticks: 12
+  base-damage: 2.0
+
+building:
+  ticks-per-block: 4
+  batch-cells: 400         # materials are gathered for this many blocks at a time
+  teleport-up: true        # when it can't walk to a high spot, it jumps up to it
+  fill-depth: 10           # max blocks of foundation under uneven ground
+  wood-type: OAK
+  # Administrators can change the limits of every tier here.
+  tiers:
+    1: { max-width: 24, max-height: 24, max-blocks: 3000 }
+    2: { max-width: 40, max-height: 40, max-blocks: 12000 }
+    3: { max-width: 70, max-height: 60, max-blocks: 60000 }
+    4: { max-width: 130, max-height: 100, max-blocks: 250000 }
+
+panel:
+  enabled: true            # the info panel on the screen (it shows on the right side)
+
+chat:
+  prefix: "worker"         # type: worker, follow me   (works without the slash)
+
+ai:
+  enabled: false           # optional free AI to understand sentences
+  api-key: ""              # free key from https://aistudio.google.com
+  model: "gemini-2.5-flash"
+  timeout-seconds: 15

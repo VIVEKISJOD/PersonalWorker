@@ -64,6 +64,10 @@ final class WorkerStore {
         w.storage = LocUtil.read(yc, "storage");
         w.lastLocation = LocUtil.read(yc, "last-location");
         w.gotoLocation = LocUtil.read(yc, "goto");
+        w.guardPost = LocUtil.read(yc, "guard-post");
+        w.panel = yc.getBoolean("panel", true);
+        CombatMode cm = CombatMode.parse(yc.getString("combat", "passive"));
+        w.combat = cm == null ? CombatMode.PASSIVE : cm;
 
         List<?> inv = yc.getList("inventory");
         if (inv != null) {
@@ -105,6 +109,9 @@ final class WorkerStore {
             LocUtil.write(yc, "storage", w.storage);
             LocUtil.write(yc, "last-location", w.lastLocation);
             LocUtil.write(yc, "goto", w.gotoLocation);
+            LocUtil.write(yc, "guard-post", w.guardPost);
+            yc.set("panel", w.panel);
+            yc.set("combat", w.combat.name().toLowerCase());
             yc.set("inventory", Arrays.asList(w.backpack().getContents()));
             ConfigurationSection ts = yc.createSection("tasks");
             int i = 0;

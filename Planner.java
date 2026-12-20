@@ -66,6 +66,14 @@ final class Planner {
         }
     }
 
+    static final class Place extends Step {
+        final Material item;
+
+        Place(Material item) {
+            this.item = item;
+        }
+    }
+
     static final class Result {
         final List<Step> steps;
         final String fail;
@@ -83,6 +91,7 @@ final class Planner {
         boolean allowGather = true;
         boolean hasTable;
         boolean hasFurnace;
+        boolean autoPlace = true;
         int radius = 16;
         String fail;
         // shared by every copy: items currently being resolved (stops loops) and a work budget
@@ -99,6 +108,7 @@ final class Planner {
             c.allowGather = allowGather;
             c.hasTable = hasTable;
             c.hasFurnace = hasFurnace;
+            c.autoPlace = autoPlace;
             c.radius = radius;
             c.fail = fail;
             c.path = path;
@@ -122,6 +132,7 @@ final class Planner {
         }
         base.inv.put(target, 0); // 'needed' is what is still missing, so ignore what we already hold
         base.radius = w.plugin().getConfig().getInt("crafting.station-radius", 16);
+        base.autoPlace = w.plugin().getConfig().getBoolean("crafting.auto-place-stations", true);
         base.hasTable = w.findStation(m -> m == Material.CRAFTING_TABLE, false, false) != null;
         base.hasFurnace = w.findStation(m -> m == Material.FURNACE, false, false) != null;
         for (ToolType t : ToolType.values()) {
@@ -194,7 +205,7 @@ final class Planner {
         return true;
     }
 
-    private static int harvestNeeded(Resource r) {
+    static int harvestNeeded(Resource r) {
         return switch (r) {
             case IRON, COPPER, LAPIS -> 1;
             case GOLD, REDSTONE, DIAMOND, EMERALD -> 2;
@@ -202,7 +213,7 @@ final class Planner {
         };
     }
 
-    private static Material toolFor(ToolType type, int level) {
+    static Material toolFor(ToolType type, int level) {
         if (type != ToolType.PICKAXE) {
             return null;
         }
@@ -239,8 +250,19 @@ final class Planner {
             return false;
         }
         if (!s.hasFurnace) {
-            s.fail = "I need a furnace within " + s.radius + " blocks of my dock. Please place one.";
-            return false;
+            if (!s.autoPlace) {
+                s.fail = "I need a furnace nearby. Please place one.";
+                return false;
+            }
+            State t0 = s.copy();
+            if (!resolve(t0, Material.FURNACE, 1, depth + 1)) {
+                s.fail = "I can't get materials for a furnace.";
+                return false;
+            }
+            t0.steps.add(new Place(Material.FURNACE));
+            t0.hasFurnace = true;
+            s.adopt(t0);
+            s.hasFurnace = true;
         }
         for (FurnaceRecipe fr : rs) {
             int out = Math.max(1, fr.getResult().getAmount());
@@ -302,8 +324,19 @@ final class Planner {
         for (Recipe r : rs) {
             boolean table = Recipes.needsTable(r);
             if (table && !s.hasTable) {
-                s.fail = "I need a crafting table within " + s.radius + " blocks of my dock. Please place one.";
-                continue;
+                if (!s.autoPlace) {
+                    s.fail = "I need a crafting table nearby. Please place one.";
+                    continue;
+                }
+                State t0 = s.copy();
+                if (!resolve(t0, Material.CRAFTING_TABLE, 1, depth + 1)) {
+                    s.fail = "I can't get materials for a crafting table.";
+                    continue;
+                }
+                t0.steps.add(new Place(Material.CRAFTING_TABLE));
+                t0.hasTable = true;
+                s.adopt(t0);
+                s.hasTable = true;
             }
             int out = Math.max(1, r.getResult().getAmount());
             int times = (int) Math.ceil(count / (double) out);
