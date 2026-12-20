@@ -1,5 +1,6 @@
 package dev.personalworker;
 
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 
 import java.util.Locale;
@@ -14,8 +15,11 @@ final class TextInterpreter {
     private static final Pattern COLLECT = Pattern.compile(
             "^(?:please |can you |could you )?(?:collect|get|gather|mine|bring me|bring|fetch|chop|cut|harvest|find)"
                     + " (?:me )?(?:(\\d+) )?(.+)$");
+    private static final Pattern MAKE = Pattern.compile(
+            "^(?:please |can you |could you )?(?:make|craft|smelt|cook|create|produce)"
+                    + " (?:me )?(?:(\\d+) )?(.+)$");
     private static final String[] NOT_BUILT = {
-            "build", "farm", "craft", "smelt", "cook", "fish", "protect", "guard", "defend", "attack",
+            "build", "farm", "fish", "protect", "guard", "defend", "attack",
             "organize", "organise", "sort", "breed", "feed", "plant", "patrol"
     };
 
@@ -53,15 +57,25 @@ final class TextInterpreter {
             w.chat(m.raw("say-cancelled"));
             return;
         }
-        if (has(t, "ingot") || has(t, "ingots") || has(t, "smelt")) {
-            w.chat(m.raw("say-ingots"));
-            return;
-        }
         for (String word : NOT_BUILT) {
             if (has(t, word)) {
                 w.chat(m.raw("say-not-built", "feature", word));
                 return;
             }
+        }
+
+        Matcher mk = MAKE.matcher(t);
+        if (mk.matches()) {
+            Material item = Recipes.parseItem(mk.group(2));
+            if (item == null) {
+                w.chat(m.raw("say-unknown-item", "input", mk.group(2)));
+                return;
+            }
+            int amount = mk.group(1) != null ? parseAmount(mk.group(1)) : 1;
+            if (Actions.addMake(p, w, item, amount, false)) {
+                w.chat(m.raw("say-ok"));
+            }
+            return;
         }
 
         String unknownResource = null;
@@ -73,6 +87,14 @@ final class TextInterpreter {
                         ? parseAmount(c.group(1))
                         : plugin.getConfig().getInt("gui.default-amount", 64);
                 if (Actions.addCollect(p, w, r, amount, false)) {
+                    w.chat(m.raw("say-ok"));
+                }
+                return;
+            }
+            Material item = Recipes.parseItem(c.group(2));
+            if (item != null) {
+                int amount = c.group(1) != null ? parseAmount(c.group(1)) : 1;
+                if (Actions.addMake(p, w, item, amount, false)) {
                     w.chat(m.raw("say-ok"));
                 }
                 return;

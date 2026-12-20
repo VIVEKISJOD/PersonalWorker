@@ -1,4 +1,4 @@
-# PersonalWorker (Phase 1)
+# PersonalWorker (Phase 1 + 2A)
 
 Every player gets one personal worker (a Citizens NPC) that really walks, mines and delivers.
 
@@ -25,3 +25,16 @@ friends/permissions sharing, free AI chat, digging tunnels to buried ores, skin 
 ## If the build or server fails
 Send the red error text (GitHub: Actions > failed run > red step, or the server console).
 - "Unsupported api version": in plugin.yml change `api-version: '26.3'` to `'26.1'`.
+
+## Added in Phase 2A
+- `/worker make <item> <amount>` (also "collect 64 iron ingots"): plans real steps - mines raw materials,
+  smelts in a furnace near the dock, crafts at a crafting table near the dock. Needs a crafting table /
+  empty furnace within `crafting.station-radius` (16) blocks of the dock. Crafts that fit 2x2 need no table.
+- Exploring: if nothing is found nearby the worker walks on (up to `explore.max-distance`, default 300) and looks again.
+- Chunk tickets: a worker far from you keeps its surrounding chunks loaded (hard limit `chunks.max-total`).
+- Lag limiter is OFF by default (`performance.mode: normal`). Set `auto` to turn it on.
+
+## Still not built (Phase 2B and later)
+Farming, combat modes, working while you are offline, building, free AI chat, friends,
+digging tunnels to buried ores, taking ingredients out of the dock chest.
+If the server stops while a furnace is smelting, the items stay in that furnace (take them out yourself).

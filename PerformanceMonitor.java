@@ -31,7 +31,7 @@ final class PerformanceMonitor {
 
     private void update() {
         FileConfiguration c = plugin.getConfig();
-        String mode = c.getString("performance.mode", "auto").toLowerCase(Locale.ROOT);
+        String mode = c.getString("performance.mode", "normal").toLowerCase(Locale.ROOT);
         switch (mode) {
             case "normal" -> level = Level.NORMAL;
             case "slow" -> level = Level.SLOW;

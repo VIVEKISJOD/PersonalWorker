@@ -33,6 +33,25 @@ mining:
 dock:
   max-storage-distance: 48
 
+# When nothing is found nearby the worker walks on and looks again.
+explore:
+  enabled: true
+  max-distance: 300        # blocks from the dock (or where the task started)
+  step: 24                 # how far it walks before looking again
+  max-failures: 12
+  step-timeout-seconds: 40
+
+# Keeps chunks loaded around a worker that is far from you (so it keeps working).
+chunks:
+  radius: 2                # 2 = 5x5 chunks around the worker
+  max-total: 100           # hard limit for ALL workers together
+  near-owner-distance: 64  # closer than this to you: nothing extra is loaded
+
+crafting:
+  station-radius: 16       # crafting tables and furnaces must be within this of the dock
+  ticks-per-craft: 10
+  max-replans: 80
+
 xp:
   per-block: 1
   base-level-xp: 100
@@ -40,9 +59,10 @@ xp:
   max-speed-bonus: 0.5
 
 performance:
-  # auto = slow down by itself when the server lags.
-  # Or force one of: normal, slow, paused
-  mode: auto
+  # normal = workers never slow down or pause (limiter OFF).
+  # auto   = workers slow down / pause by themselves when the server lags.
+  # Or force: slow, paused
+  mode: normal
   tick-interval: 5
   slow-mspt: 35
   pause-mspt: 48

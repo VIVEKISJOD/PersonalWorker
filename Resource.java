@@ -143,6 +143,16 @@ enum Resource {
         return null;
     }
 
+    /** The resource whose mined drops include this item, or null. */
+    static Resource byDrop(Material m) {
+        for (Resource r : values()) {
+            if (r.drops.test(m)) {
+                return r;
+            }
+        }
+        return null;
+    }
+
     static List<String> keys() {
         List<String> out = new ArrayList<>();
         for (Resource r : values()) {

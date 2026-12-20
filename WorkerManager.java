@@ -66,6 +66,7 @@ final class WorkerManager {
             w.wantSpawned = false;
         }
         saveAll();
+        plugin.keeper().releaseAll();
         if (registry != null) {
             registry.deregisterAll();
         }
@@ -158,7 +159,9 @@ final class WorkerManager {
             w.wantSpawned = true;
             Location last = w.lastLocation;
             Location where = p.getLocation();
-            if (last != null && LocUtil.sameWorld(last, where) && last.distanceSquared(where) <= 48.0 * 48.0) {
+            boolean working = w.activeTask() != null;
+            if (last != null && LocUtil.sameWorld(last, where)
+                    && (working || last.distanceSquared(where) <= 48.0 * 48.0)) {
                 where = last;
             }
             if (!w.spawn(where)) {

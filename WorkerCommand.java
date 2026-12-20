@@ -1,6 +1,7 @@
 package dev.personalworker;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
@@ -15,7 +16,7 @@ import java.util.Locale;
 final class WorkerCommand implements TabExecutor {
     private static final List<String> SUBS = List.of(
             "help", "create", "laptop", "status", "follow", "stay", "home", "come", "dock", "storage",
-            "collect", "urgent", "tasks", "pause", "resume", "cancel", "top", "say", "skin", "backpack",
+            "collect", "make", "urgent", "tasks", "pause", "resume", "cancel", "top", "say", "skin", "backpack",
             "reload", "admin");
 
     private final PersonalWorkerPlugin plugin;
@@ -98,9 +99,12 @@ final class WorkerCommand implements TabExecutor {
                 }
             }
             case "collect" -> collect(p, w, rest, false);
+            case "make", "craft", "smelt" -> make(p, w, rest, false);
             case "urgent" -> {
                 if (rest.length > 0 && rest[0].equalsIgnoreCase("collect")) {
                     collect(p, w, Arrays.copyOfRange(rest, 1, rest.length), true);
+                } else if (rest.length > 0 && rest[0].equalsIgnoreCase("make")) {
+                    make(p, w, Arrays.copyOfRange(rest, 1, rest.length), true);
                 } else {
                     msg.send(p, "usage-collect");
                 }
@@ -176,10 +180,43 @@ final class WorkerCommand implements TabExecutor {
         String input = String.join(" ", words);
         Resource r = Resource.parse(input);
         if (r == null) {
+            Material item = Recipes.parseItem(input);
+            if (item != null) {
+                Actions.addMake(p, w, item, amount, urgent);
+                return;
+            }
             msg.send(p, "unknown-resource", "input", input, "list", String.join(", ", Resource.keys()));
             return;
         }
         Actions.addCollect(p, w, r, amount, urgent);
+    }
+
+    private void make(Player p, Worker w, String[] args, boolean urgent) {
+        Messages msg = plugin.messages();
+        if (args.length == 0) {
+            msg.send(p, "usage-make");
+            return;
+        }
+        int amount = 1;
+        List<String> words = new ArrayList<>();
+        for (String a : args) {
+            if (a.matches("\\d+")) {
+                try {
+                    amount = Integer.parseInt(a);
+                } catch (NumberFormatException ex) {
+                    amount = -1;
+                }
+            } else {
+                words.add(a);
+            }
+        }
+        String input = String.join(" ", words);
+        Material item = Recipes.parseItem(input);
+        if (item == null) {
+            msg.send(p, "unknown-item", "input", input);
+            return;
+        }
+        Actions.addMake(p, w, item, amount, urgent);
     }
 
     private void taskControl(Player p, Worker w, String[] rest, String action) {
@@ -303,6 +340,8 @@ final class WorkerCommand implements TabExecutor {
         List<String> options = new ArrayList<>();
         switch (sub) {
             case "collect" -> options.addAll(Resource.keys());
+            case "make", "craft", "smelt" -> options.addAll(List.of("iron_ingot", "stick", "torch", "chest",
+                    "stone_pickaxe", "iron_pickaxe", "furnace", "gold_ingot", "copper_ingot", "charcoal"));
             case "urgent" -> {
                 if (args.length == 2) {
                     options.add("collect");

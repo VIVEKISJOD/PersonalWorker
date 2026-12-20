@@ -1,5 +1,6 @@
 package dev.personalworker;
 
+import org.bukkit.HeightMap;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -16,19 +17,22 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * "Collect N of a resource". The worker finds real blocks nearby, walks to them,
- * mines them one by one, keeps the drops in its backpack and delivers to the dock chest.
+ * "Collect N of a resource". The worker finds real blocks nearby (exploring further if there are none),
+ * walks to them, mines them one by one, keeps the drops in its backpack and delivers to the dock chest.
  */
 final class CollectTask extends Task {
-    private enum Phase { FIND, MOVE, MINE, DELIVER }
+    private enum Phase { FIND, MOVE, MINE, DELIVER, EXPLORE }
 
     final Resource resource;
     final int amount;
     int goal = -1;
     int collected;
     boolean started;
+    /** true = collect exactly 'amount' more, ignoring what is already in the backpack (used inside bigger tasks). */
+    boolean absolute;
 
     // temporary state (not saved)
     private Phase phase = Phase.FIND;
@@ -41,6 +45,13 @@ final class CollectTask extends Task {
     private int moveRetries;
     private double mineProgress;
     private int deniedCount;
+    // exploring
+    private double exploreAngle = Double.NaN;
+    private Location exploreTarget;
+    private Location anchor;
+    private int exploreFails;
+    private int chunkWait;
+    private boolean exploreAnnounced;
 
     CollectTask(Resource resource, int amount) {
         this.resource = resource;
@@ -100,6 +111,12 @@ final class CollectTask extends Task {
         moveRetries = 0;
         mineProgress = 0;
         deniedCount = 0;
+        exploreAngle = Double.NaN;
+        exploreTarget = null;
+        anchor = null;
+        exploreFails = 0;
+        chunkWait = 0;
+        exploreAnnounced = false;
     }
 
     // ------------------------------------------------------------------ main loop
@@ -109,18 +126,28 @@ final class CollectTask extends Task {
         Messages msg = w.plugin().messages();
 
         if (!started) {
-            int have = resource.count(w.backpack()) + w.storageCount(resource);
-            goal = Math.max(0, amount - have);
+            if (absolute) {
+                goal = amount;
+            } else {
+                int have = resource.count(w.backpack()) + w.storageCount(resource);
+                goal = Math.max(0, amount - have);
+            }
             started = true;
             w.markDirty();
             if (goal == 0) {
                 w.finishTask(this, msg.raw("extra-already-have"));
                 return;
             }
-            w.notifyOwner("task-started", "task", describe());
+            if (parent == null) {
+                w.notifyOwner("task-started", "task", describe());
+            }
         }
 
         if (collected >= goal) {
+            if (parent != null) {
+                w.finishTask(this, "");
+                return;
+            }
             if (phase != Phase.DELIVER) {
                 enterDeliver(w);
             }
@@ -137,6 +164,10 @@ final class CollectTask extends Task {
             }
             w.showTool(slot);
             if (!w.hasRoomFor(resource)) {
+                if (parent != null) {
+                    block(w, msg.raw("reason-backpack-full"));
+                    return;
+                }
                 enterDeliver(w);
             }
         }
@@ -146,15 +177,12 @@ final class CollectTask extends Task {
             case MOVE -> move(w, interval);
             case MINE -> mine(w, work, slot);
             case DELIVER -> deliver(w, interval);
+            case EXPLORE -> explore(w, interval);
         }
     }
 
     private void block(Worker w, String reason) {
-        paused = true;
-        pauseReason = reason;
-        w.stopMoving();
-        w.markDirty();
-        w.notifyOwner("task-blocked", "task", describe(), "reason", reason);
+        w.blockTask(this, reason);
     }
 
     // ------------------------------------------------------------------ finding blocks
@@ -167,9 +195,7 @@ final class CollectTask extends Task {
         if (candidates.isEmpty()) {
             scan(w, me);
             if (candidates.isEmpty()) {
-                FileConfiguration c = w.plugin().getConfig();
-                block(w, w.plugin().messages().raw("reason-none-found",
-                        "resource", resource.display, "radius", c.getInt("mining.search-radius", 16)));
+                startExplore(w, me);
                 return;
             }
         }
@@ -235,6 +261,128 @@ final class CollectTask extends Task {
         double dy = b.getY() + 0.5 - me.getY();
         double dz = b.getZ() + 0.5 - me.getZ();
         return dx * dx + dy * dy + dz * dz;
+    }
+
+    // ------------------------------------------------------------------ exploring
+
+    private void startExplore(Worker w, Location me) {
+        FileConfiguration c = w.plugin().getConfig();
+        Messages msg = w.plugin().messages();
+        World world = me.getWorld();
+        if (!c.getBoolean("explore.enabled", true) || world == null
+                || world.getEnvironment() != World.Environment.NORMAL) {
+            block(w, msg.raw("reason-none-found", "resource", resource.display,
+                    "radius", c.getInt("mining.search-radius", 16)));
+            return;
+        }
+        if (Double.isNaN(exploreAngle)) {
+            exploreAngle = ThreadLocalRandom.current().nextDouble() * Math.PI * 2;
+        }
+        if (anchor == null) {
+            anchor = (w.dock != null && LocUtil.sameWorld(w.dock, me)) ? w.dock.clone() : me.clone();
+        }
+        phase = Phase.EXPLORE;
+        exploreTarget = null;
+        if (!exploreAnnounced) {
+            exploreAnnounced = true;
+            w.notifyOwner("exploring", "resource", resource.display);
+        }
+    }
+
+    private void explore(Worker w, int interval) {
+        Location me = w.location();
+        if (me == null) {
+            return;
+        }
+        FileConfiguration c = w.plugin().getConfig();
+        Messages msg = w.plugin().messages();
+        double max = c.getDouble("explore.max-distance", 300);
+        if (anchor != null && LocUtil.sameWorld(anchor, me) && me.distanceSquared(anchor) > max * max) {
+            block(w, msg.raw("reason-explore-limit", "resource", resource.display, "max", (int) max));
+            return;
+        }
+        if (exploreFails >= c.getInt("explore.max-failures", 12)) {
+            block(w, msg.raw("reason-explore-stuck", "resource", resource.display));
+            return;
+        }
+        if (exploreTarget == null) {
+            exploreTarget = pickExploreTarget(me, c);
+            if (exploreTarget == null) {
+                chunkWait += interval;
+                if (chunkWait > 200) {
+                    exploreFails++;
+                    exploreAngle += 1.2;
+                    chunkWait = 0;
+                }
+                return;
+            }
+            chunkWait = 0;
+            moveWaited = 0;
+            nextCheck = 20;
+            moveRetries = 0;
+            w.navigateTo(exploreTarget);
+            return;
+        }
+        double dx = exploreTarget.getX() - me.getX();
+        double dz = exploreTarget.getZ() - me.getZ();
+        double dy = exploreTarget.getY() - me.getY();
+        if (dx * dx + dz * dz <= 9 && Math.abs(dy) < 4) {
+            exploreFails = 0;
+            exploreTarget = null;
+            w.stopMoving();
+            candidates.clear();
+            phase = Phase.FIND;
+            return;
+        }
+        moveWaited += interval;
+        int timeout = c.getInt("explore.step-timeout-seconds", 40) * 20;
+        if (moveWaited > timeout) {
+            exploreStepFailed(w);
+        } else if (moveWaited >= nextCheck && !w.isNavigating()) {
+            if (moveRetries < 2) {
+                moveRetries++;
+                nextCheck = moveWaited + 20;
+                w.navigateTo(exploreTarget);
+            } else {
+                exploreStepFailed(w);
+            }
+        }
+    }
+
+    private void exploreStepFailed(Worker w) {
+        exploreFails++;
+        double sign = ThreadLocalRandom.current().nextBoolean() ? 1 : -1;
+        exploreAngle += sign * (Math.PI / 2) * (0.5 + ThreadLocalRandom.current().nextDouble());
+        exploreTarget = null;
+        w.stopMoving();
+    }
+
+    /** A spot on the surface ahead of the worker, only inside chunks that are already loaded. */
+    private Location pickExploreTarget(Location me, FileConfiguration c) {
+        World world = me.getWorld();
+        double step = c.getDouble("explore.step", 24);
+        for (int tries = 0; tries < 6; tries++) {
+            double a = exploreAngle + (ThreadLocalRandom.current().nextDouble() - 0.5) * 0.7 + tries * 0.5;
+            int x = (int) Math.floor(me.getX() + Math.cos(a) * step);
+            int z = (int) Math.floor(me.getZ() + Math.sin(a) * step);
+            if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
+            if (!world.getWorldBorder().isInside(new Location(world, x, me.getY(), z))) {
+                continue;
+            }
+            int y = world.getHighestBlockYAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
+            Block ground = world.getBlockAt(x, y, z);
+            if (ground.isLiquid() || !ground.getType().isSolid()) {
+                continue;
+            }
+            if (!Nav.standable(world.getBlockAt(x, y + 1, z))) {
+                continue;
+            }
+            exploreAngle = a;
+            return new Location(world, x + 0.5, y + 1, z + 0.5);
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ walking
@@ -344,8 +492,11 @@ final class CollectTask extends Task {
         Collection<ItemStack> drops = tool != null ? b.getDrops(tool) : b.getDrops();
         for (ItemStack d : drops) {
             if (!w.canFit(d)) {
-                // Not enough room: leave the block alone and go empty the backpack first.
-                enterDeliver(w);
+                if (parent != null) {
+                    block(w, w.plugin().messages().raw("reason-backpack-full"));
+                } else {
+                    enterDeliver(w);
+                }
                 return;
             }
         }

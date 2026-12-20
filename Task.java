@@ -7,6 +7,8 @@ import org.bukkit.configuration.ConfigurationSection;
 abstract class Task {
     boolean paused;
     String pauseReason = "";
+    /** Set when this task is a step inside a bigger task (for example gathering for a craft). */
+    Task parent;
 
     abstract String describe();
 
@@ -27,10 +29,25 @@ abstract class Task {
 
     abstract void save(ConfigurationSection s);
 
+    /** Called on a parent task when one of its sub-tasks is finished. */
+    void childFinished(Task child) {
+    }
+
+    Task root() {
+        Task t = this;
+        while (t.parent != null) {
+            t = t.parent;
+        }
+        return t;
+    }
+
     static Task load(ConfigurationSection s) {
         String type = s.getString("type", "");
         if (type.equals("collect")) {
             return CollectTask.load(s);
+        }
+        if (type.equals("make")) {
+            return MakeTask.load(s);
         }
         return null;
     }

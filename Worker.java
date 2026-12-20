@@ -11,12 +11,14 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
+import org.bukkit.block.Furnace;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.FurnaceInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -27,6 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * One player's worker. All saved data lives here (not in the NPC), so the NPC can die,
@@ -74,6 +77,7 @@ final class Worker {
     private boolean walkIssued;
     private int walkFails;
     private Material shownHand;
+    private boolean chunksNotified;
 
     Worker(PersonalWorkerPlugin plugin, UUID owner, String ownerName) {
         this.plugin = plugin;
@@ -188,6 +192,7 @@ final class Worker {
     }
 
     void despawn() {
+        plugin.keeper().release(this);
         if (npc != null && npc.isSpawned()) {
             lastLocation = location();
             npc.despawn();
@@ -196,6 +201,7 @@ final class Worker {
 
     /** Removes the NPC for good. */
     void destroy() {
+        plugin.keeper().release(this);
         if (npc != null) {
             npc.destroy();
             npc = null;
@@ -289,6 +295,17 @@ final class Worker {
         lastLocation = location();
 
         Task active = activeTask();
+        boolean needChunks = active != null && ownerFar();
+        if (!plugin.keeper().update(this, lastLocation, needChunks)) {
+            if (!chunksNotified) {
+                chunksNotified = true;
+                notifyOwner("chunks-busy");
+            }
+            stopMoving();
+            return;
+        }
+        chunksNotified = false;
+
         if (active != lastActive) {
             if (lastActive != null) {
                 lastActive.reset();
@@ -331,8 +348,8 @@ final class Worker {
         boolean wasDead = died;
         Location where = (wasDead && dock != null) ? dock : (lastLocation != null ? lastLocation : dock);
         // Never load far-away chunks just to respawn: if that spot is far from the owner, respawn next to the owner.
-        if (p != null && (where == null || !LocUtil.sameWorld(where, p.getLocation())
-                || where.distanceSquared(p.getLocation()) > 96.0 * 96.0)) {
+        if (p != null && (where == null || (activeTask() == null && (!LocUtil.sameWorld(where, p.getLocation())
+                || where.distanceSquared(p.getLocation()) > 96.0 * 96.0)))) {
             where = p.getLocation();
         }
         if (spawn(where)) {
@@ -469,7 +486,20 @@ final class Worker {
         return tasks.get(oneBased - 1);
     }
 
+    void blockTask(Task t, String reason) {
+        Task root = t.root();
+        root.paused = true;
+        root.pauseReason = reason;
+        stopMoving();
+        markDirty();
+        notifyOwner("task-blocked", "task", root.describe(), "reason", reason);
+    }
+
     void finishTask(Task t, String extra) {
+        if (t.parent != null) {
+            t.parent.childFinished(t);
+            return;
+        }
         tasks.remove(t);
         t.reset();
         stopMoving();
@@ -709,6 +739,184 @@ final class Worker {
             }
         }
         return moved;
+    }
+
+    // ------------------------------------------------------------------ items, stations, tools (Phase 2)
+
+    int count(Material m) {
+        int n = 0;
+        for (ItemStack it : backpack.getContents()) {
+            if (it != null && it.getType() == m) {
+                n += it.getAmount();
+            }
+        }
+        return n;
+    }
+
+    int storageCountOf(Material m) {
+        Container c = storageContainer();
+        if (c == null) {
+            return 0;
+        }
+        int n = 0;
+        for (ItemStack it : c.getInventory().getContents()) {
+            if (it != null && it.getType() == m) {
+                n += it.getAmount();
+            }
+        }
+        return n;
+    }
+
+    /** Removes exactly n of an item from the backpack. Returns false (and removes nothing) if there is not enough. */
+    boolean removeItems(Material m, int n) {
+        if (n <= 0) {
+            return true;
+        }
+        if (count(m) < n) {
+            return false;
+        }
+        int left = n;
+        for (int i = 0; i < backpack.getSize() && left > 0; i++) {
+            ItemStack it = backpack.getItem(i);
+            if (it == null || it.getType() != m) {
+                continue;
+            }
+            int take = Math.min(left, it.getAmount());
+            if (take == it.getAmount()) {
+                backpack.setItem(i, null);
+            } else {
+                it.setAmount(it.getAmount() - take);
+                backpack.setItem(i, it);
+            }
+            left -= take;
+        }
+        return true;
+    }
+
+    /** The best fuel in the backpack (not the one given), or null. */
+    Material pickFuel(Material exclude) {
+        Material best = null;
+        int bestBurn = 0;
+        for (ItemStack it : backpack.getContents()) {
+            if (it == null || it.getType() == exclude) {
+                continue;
+            }
+            int burn = Recipes.fuelTicks(it.getType());
+            if (burn > bestBurn) {
+                bestBurn = burn;
+                best = it.getType();
+            }
+        }
+        return best;
+    }
+
+    boolean nearBlock(Block b, double distance) {
+        Location me = location();
+        if (me == null || b == null || !b.getWorld().equals(me.getWorld())) {
+            return false;
+        }
+        double dx = b.getX() + 0.5 - me.getX();
+        double dy = b.getY() + 0.5 - me.getY();
+        double dz = b.getZ() + 0.5 - me.getZ();
+        return dx * dx + dy * dy + dz * dz <= distance * distance;
+    }
+
+    private static boolean emptyStack(ItemStack it) {
+        return it == null || it.getType().isAir() || it.getAmount() <= 0;
+    }
+
+    /**
+     * Finds a crafting table / furnace near the dock (or near the worker if there is no dock).
+     *
+     * @param emptyFurnaceOnly only furnaces with nothing inside (never touches someone else's items)
+     * @param checkProtection  also ask protection plugins whether the owner may open it
+     */
+    Block findStation(Predicate<Material> kind, boolean emptyFurnaceOnly, boolean checkProtection) {
+        Location me = location();
+        Location centre = (dock != null && me != null && LocUtil.sameWorld(dock, me)) ? dock : me;
+        if (centre == null || centre.getWorld() == null) {
+            return null;
+        }
+        int r = plugin.getConfig().getInt("crafting.station-radius", 16);
+        int vr = 8;
+        World world = centre.getWorld();
+        Player p = owner();
+        Block best = null;
+        double bestD = Double.MAX_VALUE;
+        int cx = centre.getBlockX();
+        int cy = centre.getBlockY();
+        int cz = centre.getBlockZ();
+        int minY = Math.max(world.getMinHeight(), cy - vr);
+        int maxY = Math.min(world.getMaxHeight() - 1, cy + vr);
+        for (int x = cx - r; x <= cx + r; x++) {
+            for (int z = cz - r; z <= cz + r; z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                    continue;
+                }
+                for (int y = minY; y <= maxY; y++) {
+                    if (!kind.test(world.getType(x, y, z))) {
+                        continue;
+                    }
+                    Block b = world.getBlockAt(x, y, z);
+                    if (emptyFurnaceOnly) {
+                        if (!(b.getState() instanceof Furnace f)) {
+                            continue;
+                        }
+                        FurnaceInventory fi = f.getInventory();
+                        if (!emptyStack(fi.getSmelting()) || !emptyStack(fi.getFuel()) || !emptyStack(fi.getResult())) {
+                            continue;
+                        }
+                    }
+                    if (checkProtection && (p == null || !plugin.protection().canOpen(p, b))) {
+                        continue;
+                    }
+                    Location from = me != null ? me : centre;
+                    double dx = x + 0.5 - from.getX();
+                    double dy = y - from.getY();
+                    double dz = z + 0.5 - from.getZ();
+                    double d = dx * dx + dy * dy + dz * dz;
+                    if (d < bestD) {
+                        bestD = d;
+                        best = b;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    static int harvestLevel(String toolName) {
+        if (toolName.startsWith("NETHERITE_") || toolName.startsWith("DIAMOND_")) return 3;
+        if (toolName.startsWith("IRON_")) return 2;
+        if (toolName.startsWith("STONE_") || toolName.startsWith("COPPER_")) return 1;
+        return 0;
+    }
+
+    /** Highest mining level of a usable tool of this type in the backpack, or -1 if there is none. */
+    int bestHarvest(ToolType type) {
+        int minLeft = plugin.getConfig().getInt("mining.min-tool-durability-left", 5);
+        int best = -1;
+        for (ItemStack it : backpack.getContents()) {
+            if (it == null) {
+                continue;
+            }
+            String n = it.getType().name();
+            if (n.endsWith(type.suffix) && remaining(it) > minLeft) {
+                best = Math.max(best, harvestLevel(n));
+            }
+        }
+        return best;
+    }
+
+    private boolean ownerFar() {
+        Player p = owner();
+        Location me = lastLocation;
+        if (p == null || me == null) {
+            return true;
+        }
+        double near = plugin.getConfig().getDouble("chunks.near-owner-distance", 64);
+        Location ol = p.getLocation();
+        return !LocUtil.sameWorld(me, ol) || me.distanceSquared(ol) > near * near;
     }
 
     // ------------------------------------------------------------------ XP and levels

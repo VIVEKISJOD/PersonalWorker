@@ -1,5 +1,6 @@
 package dev.personalworker;
 
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.Container;
 import org.bukkit.entity.Player;
@@ -75,6 +76,28 @@ final class Actions {
             return false;
         }
         CollectTask t = new CollectTask(r, amount);
+        if (!w.addTask(t, urgent)) {
+            msg.send(p, "task-queue-full", "max", plugin.getConfig().getInt("limits.max-tasks", 10));
+            return false;
+        }
+        msg.send(p, urgent ? "task-added-urgent" : "task-added", "task", t.describe(),
+                "pos", w.tasks.indexOf(t) + 1);
+        return true;
+    }
+
+    static boolean addMake(Player p, Worker w, Material item, int amount, boolean urgent) {
+        PersonalWorkerPlugin plugin = w.plugin();
+        Messages msg = plugin.messages();
+        int max = plugin.getConfig().getInt("limits.max-collect-amount", 2304);
+        if (amount < 1 || amount > max) {
+            msg.send(p, "bad-amount", "max", max);
+            return false;
+        }
+        if (!Recipes.canMake(item)) {
+            msg.send(p, "cant-make", "item", Recipes.pretty(item));
+            return false;
+        }
+        MakeTask t = new MakeTask(item, amount);
         if (!w.addTask(t, urgent)) {
             msg.send(p, "task-queue-full", "max", plugin.getConfig().getInt("limits.max-tasks", 10));
             return false;

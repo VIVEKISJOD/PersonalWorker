@@ -13,6 +13,7 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
     private Protection protection;
     private Laptop laptop;
     private Gui gui;
+    private ChunkKeeper keeper;
 
     @Override
     public void onEnable() {
@@ -30,6 +31,7 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
         protection = new Protection(this);
         performance = new PerformanceMonitor(this);
         gui = new Gui(this);
+        keeper = new ChunkKeeper(this);
         manager = new WorkerManager(this);
 
         getServer().getPluginManager().registerEvents(new WorkerListener(this), this);
@@ -51,6 +53,9 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
     public void onDisable() {
         if (manager != null) {
             manager.stop();
+        }
+        if (keeper != null) {
+            keeper.releaseAll();
         }
         if (performance != null) {
             performance.stop();
@@ -88,5 +93,9 @@ public final class PersonalWorkerPlugin extends JavaPlugin {
 
     Gui gui() {
         return gui;
+    }
+
+    ChunkKeeper keeper() {
+        return keeper;
     }
 }
