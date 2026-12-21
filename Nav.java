@@ -132,6 +132,65 @@ final class Nav {
         return dx * dx + dy * dy + dz * dz <= reach * reach;
     }
 
+    /** True if the block touches both water and lava (the block a cobblestone generator makes). */
+    static boolean touchesBoth(Block b) {
+        boolean water = false;
+        boolean lava = false;
+        for (BlockFace f : SIX) {
+            Material t = b.getRelative(f).getType();
+            if (t == Material.WATER) {
+                water = true;
+            } else if (t == Material.LAVA) {
+                lava = true;
+            }
+        }
+        return water && lava;
+    }
+
+    /** A standable spot within 'radius' of the block from which the block is also within 'reach'. */
+    static Location findStandReach(Block target, Location from, int radius, double reach) {
+        World world = target.getWorld();
+        boolean sameWorld = from != null && world.equals(from.getWorld());
+        Location best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    int x = target.getX() + dx;
+                    int y = target.getY() + dy;
+                    int z = target.getZ() + dz;
+                    if (y <= world.getMinHeight() || y >= world.getMaxHeight() - 2) {
+                        continue;
+                    }
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) {
+                        continue;
+                    }
+                    double ex = target.getX() + 0.5 - (x + 0.5);
+                    double ey = target.getY() + 0.5 - (y + 1.62);
+                    double ez = target.getZ() + 0.5 - (z + 0.5);
+                    if (ex * ex + ey * ey + ez * ez > reach * reach) {
+                        continue;
+                    }
+                    if (!standable(world.getBlockAt(x, y, z))) {
+                        continue;
+                    }
+                    double d = 0;
+                    if (sameWorld) {
+                        double ddx = x + 0.5 - from.getX();
+                        double ddy = y - from.getY();
+                        double ddz = z + 0.5 - from.getZ();
+                        d = ddx * ddx + ddy * ddy + ddz * ddz;
+                    }
+                    if (d < bestDist) {
+                        bestDist = d;
+                        best = new Location(world, x + 0.5, y, z + 0.5);
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
     static boolean touchesLiquid(Block b) {
         for (BlockFace f : SIX) {
             if (b.getRelative(f).isLiquid()) {

@@ -4,8 +4,16 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
+import org.bukkit.block.data.Levelled;
+import org.bukkit.block.data.Orientable;
+import org.bukkit.block.data.type.Bed;
+import org.bukkit.block.data.type.Door;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -16,6 +24,9 @@ import java.util.Map;
 /**
  * Builds a design block by block. Progress is read from the world itself, so after a restart the
  * worker simply continues with the blocks that are still missing.
+ *
+ * Special blocks: WATER needs one bucket in the backpack, LAVA uses up a lava bucket (the owner must
+ * supply it), FARMLAND needs a hoe and uses up one dirt per block.
  */
 final class BuildTask extends Task {
     static final class Cell {
@@ -23,12 +34,14 @@ final class BuildTask extends Task {
         final int y;
         final int z;
         final Material mat;
+        final BlockData data;
 
-        Cell(int x, int y, int z, Material mat) {
+        Cell(int x, int y, int z, Material mat, BlockData data) {
             this.x = x;
             this.y = y;
             this.z = z;
             this.mat = mat;
+            this.data = data;
         }
     }
 
@@ -87,7 +100,7 @@ final class BuildTask extends Task {
 
     @Override
     String describe() {
-        return "Build " + design + " (tier " + tier + ")";
+        return "Build " + design + (tier > 1 ? " (tier " + tier + ")" : "");
     }
 
     @Override
@@ -156,7 +169,40 @@ final class BuildTask extends Task {
         return rot % 2 == 0 ? new int[]{bp.sx, bp.sz} : new int[]{bp.sz, bp.sx};
     }
 
-    /** All blocks of the build in building order: bottom layer first, snaking along each row. */
+    private static final BlockFace[] CLOCKWISE = {BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST};
+
+    static BlockFace rotateFace(BlockFace f, int rot) {
+        for (int i = 0; i < 4; i++) {
+            if (CLOCKWISE[i] == f) {
+                return CLOCKWISE[(i + rot) % 4];
+            }
+        }
+        return f;
+    }
+
+    /** Turns a block's direction together with the building (ladders, chests, furnaces, doors ...). */
+    private static BlockData rotateData(BlockData original, int rot) {
+        BlockData d = original.clone();
+        if (rot == 0) {
+            return d;
+        }
+        if (d instanceof Directional dir) {
+            dir.setFacing(rotateFace(dir.getFacing(), rot));
+        }
+        if (d instanceof Orientable o && rot % 2 == 1) {
+            if (o.getAxes().contains(org.bukkit.Axis.X) && o.getAxes().contains(org.bukkit.Axis.Z)) {
+                o.setAxis(o.getAxis() == org.bukkit.Axis.X ? org.bukkit.Axis.Z
+                        : o.getAxis() == org.bukkit.Axis.Z ? org.bukkit.Axis.X : o.getAxis());
+            }
+        }
+        return d;
+    }
+
+    private static boolean isFluid(Material m) {
+        return m == Material.WATER || m == Material.LAVA;
+    }
+
+    /** All blocks of the build in building order: bottom layer first, solid blocks before water and lava. */
     static List<Cell> createCells(PersonalWorkerPlugin plugin, Blueprint bp, Location origin, int rot) {
         World world = origin.getWorld();
         int ox = origin.getBlockX();
@@ -171,7 +217,9 @@ final class BuildTask extends Task {
                     if (m == null) {
                         continue;
                     }
-                    out.add(new Cell(ox + rotatedX(bp, x, z, rot), oy + y, oz + rotatedZ(bp, x, z, rot), m));
+                    BlockData d = bp.getData(x, y, z);
+                    out.add(new Cell(ox + rotatedX(bp, x, z, rot), oy + y, oz + rotatedZ(bp, x, z, rot), m,
+                            d == null ? null : rotateData(d, rot)));
                 }
             }
         }
@@ -189,31 +237,83 @@ final class BuildTask extends Task {
                     if (!world.isChunkLoaded(wx >> 4, wz >> 4)) {
                         continue;
                     }
-                    for (int d = 1; d <= fill; d++) {
-                        int wy = oy - d;
+                    for (int dd = 1; dd <= fill; dd++) {
+                        int wy = oy - dd;
                         if (wy <= world.getMinHeight()) {
                             break;
                         }
-                        Block b = world.getBlockAt(wx, wy, wz);
-                        Material t = b.getType();
+                        Material t = world.getType(wx, wy, wz);
                         if (t.isSolid() && !t.name().contains("LEAVES")) {
                             break;
                         }
-                        foundation.add(new Cell(wx, wy, wz, Material.COBBLESTONE));
+                        foundation.add(new Cell(wx, wy, wz, Material.COBBLESTONE, null));
                     }
                 }
             }
             out.addAll(foundation);
         }
         out.sort(Comparator.comparingInt((Cell c) -> c.y)
+                .thenComparingInt(c -> isFluid(c.mat) ? 1 : 0)
                 .thenComparingInt(c -> c.z)
                 .thenComparingInt(c -> (c.z % 2 == 0) ? c.x : -c.x));
         return out;
     }
 
-    private boolean isDone(World world, Cell c) {
+    static boolean isDone(World world, Cell c) {
         Material cur = world.getType(c.x, c.y, c.z);
-        return c.mat == Material.AIR ? cur.isAir() : cur == c.mat;
+        if (c.mat == Material.AIR) {
+            return cur.isAir();
+        }
+        if (isFluid(c.mat)) {
+            if (cur != c.mat) {
+                return false;
+            }
+            BlockData bd = world.getBlockData(c.x, c.y, c.z);
+            return !(bd instanceof Levelled l) || l.getLevel() == 0; // must be a source block
+        }
+        return cur == c.mat;
+    }
+
+    /** The item that places this block (wall torches are placed with torches, and so on). */
+    static Material itemFor(Material m) {
+        return switch (m.name()) {
+            case "WALL_TORCH" -> Material.TORCH;
+            case "REDSTONE_WALL_TORCH" -> Material.REDSTONE_TORCH;
+            case "KELP_PLANT" -> Material.KELP;
+            default -> m;
+        };
+    }
+
+    /** Adds what the worker must have in its backpack to place this block. */
+    static void addNeed(Map<Material, Integer> needs, Cell c) {
+        if (c.mat == Material.AIR) {
+            return;
+        }
+        switch (c.mat) {
+            case WATER -> needs.put(Material.BUCKET, 1);
+            case LAVA -> needs.merge(Material.LAVA_BUCKET, 1, Integer::sum);
+            case FARMLAND -> {
+                needs.merge(Material.DIRT, 1, Integer::sum);
+                needs.put(Material.WOODEN_HOE, 1);
+            }
+            default -> needs.merge(itemFor(c.mat), 1, Integer::sum);
+        }
+    }
+
+    private static int have(Worker w, Material m) {
+        if (m == Material.BUCKET) {
+            return w.count(Material.BUCKET) + w.count(Material.WATER_BUCKET);
+        }
+        if (m == Material.WOODEN_HOE) {
+            int n = 0;
+            for (ItemStack it : w.backpack().getContents()) {
+                if (it != null && it.getType().name().endsWith("_HOE")) {
+                    n += it.getAmount();
+                }
+            }
+            return n;
+        }
+        return w.count(m);
     }
 
     // ------------------------------------------------------------------ main loop
@@ -266,12 +366,16 @@ final class BuildTask extends Task {
         for (int i = next; i < cells.size() && i < next + batch; i++) {
             Cell c = cells.get(i);
             if (c.mat != Material.AIR && !isDone(world, c)) {
-                needs.merge(c.mat, 1, Integer::sum);
+                addNeed(needs, c);
             }
         }
         for (Map.Entry<Material, Integer> e : needs.entrySet()) {
-            int missing = e.getValue() - w.count(e.getKey());
+            int missing = e.getValue() - have(w, e.getKey());
             if (missing > 0) {
+                if (!Recipes.canMake(e.getKey())) {
+                    w.blockTask(this, msg.raw("reason-need-item", "item", Recipes.pretty(e.getKey()), "amount", missing));
+                    return;
+                }
                 startChild(w, e.getKey(), missing);
                 return;
             }
@@ -338,23 +442,8 @@ final class BuildTask extends Task {
                 }
                 continue;
             }
-            Material cur = b.getType();
-            if (c.mat == Material.AIR) {
-                b.breakNaturally();
-            } else {
-                if (!cur.isAir() && !cur.isLiquid()) {
-                    if (cur.getHardness() < 0) {
-                        skipCell(w, msg);
-                        return;
-                    }
-                    b.breakNaturally();
-                }
-                if (!w.removeItems(c.mat, 1)) {
-                    return; // a material ran out: the next tick gets more
-                }
-                b.setType(c.mat, true);
-                world.playSound(b.getLocation().add(0.5, 0.5, 0.5),
-                        c.mat.createBlockData().getSoundGroup().getPlaceSound(), 1.0f, 1.0f);
+            if (!placeCell(w, c, b, world)) {
+                return; // something ran out: the next tick gets more
             }
             w.face(b);
             w.swing();
@@ -367,6 +456,59 @@ final class BuildTask extends Task {
             }
         }
         progress = Math.min(progress, per * 2);
+    }
+
+    /** Places one block. Returns false if a needed item is missing. */
+    private boolean placeCell(Worker w, Cell c, Block b, World world) {
+        Material cur = b.getType();
+        if (c.mat == Material.AIR) {
+            if (!cur.isAir()) {
+                b.breakNaturally();
+            }
+            return true;
+        }
+        if (!cur.isAir() && !cur.isLiquid()) {
+            if (cur.getHardness() < 0) {
+                skipped++;
+                return true;
+            }
+            b.breakNaturally();
+        }
+        switch (c.mat) {
+            case WATER -> {
+                if (have(w, Material.BUCKET) < 1) {
+                    return false;
+                }
+                b.setType(Material.WATER, true);
+            }
+            case LAVA -> {
+                if (!w.removeItems(Material.LAVA_BUCKET, 1)) {
+                    return false;
+                }
+                w.backpack().addItem(new ItemStack(Material.BUCKET));
+                b.setType(Material.LAVA, true);
+            }
+            case FARMLAND -> {
+                if (have(w, Material.WOODEN_HOE) < 1 || !w.removeItems(Material.DIRT, 1)) {
+                    return false;
+                }
+                b.setType(Material.FARMLAND, true);
+            }
+            default -> {
+                if (!w.removeItems(itemFor(c.mat), 1)) {
+                    return false;
+                }
+                if (c.data != null) {
+                    boolean physics = !(c.data instanceof Bed) && !(c.data instanceof Door);
+                    b.setBlockData(c.data, physics);
+                } else {
+                    b.setType(c.mat, true);
+                }
+            }
+        }
+        world.playSound(b.getLocation().add(0.5, 0.5, 0.5),
+                c.mat.createBlockData().getSoundGroup().getPlaceSound(), 1.0f, 1.0f);
+        return true;
     }
 
     private boolean reachable(Location me, Block b) {

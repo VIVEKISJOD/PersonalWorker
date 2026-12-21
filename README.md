@@ -1,4 +1,4 @@
-# PersonalWorker (final build)
+# PersonalWorker (version 0.4)
 
 Every player gets one personal worker (a Citizens NPC) that really walks, mines, crafts, farms, fights and builds.
 
@@ -7,7 +7,7 @@ Every player gets one personal worker (a Citizens NPC) that really walks, mines,
 - Citizens (free): https://ci.citizensnpcs.co/job/Citizens2/ (a 26.3 build)
 
 ## Install
-1. Put `Citizens` and `PersonalWorker-0.3.0.jar` in the server's `plugins` folder, restart.
+1. Put `Citizens` and `PersonalWorker-0.4.0.jar` in the server's `plugins` folder, restart.
 2. `/worker create`, then hold the Worker Control Laptop and right-click it.
 3. In chat you can also type: `worker, collect 64 coal` (no slash).
 
@@ -27,3 +27,8 @@ Fishing and kelp farms, interior decoration, material substitution questions, ci
 working while you are offline, friends sharing, taking ingredients out of the dock chest.
 If walking fails the worker can jump to the next spot (config: teleport-when-stuck). Turn it off if you prefer.
 If the server stops while a furnace is smelting, the items stay in that furnace.
+
+## New in 0.4
+- Blueprints can use blocks with directions (ladders, chests, furnaces, doors) and water, lava and farmland.
+- `collect sugarcane`, `collect cobblegen`, `farm kelp`.
+- Ready-made blueprints: basehouse, sugarfarm, kelpfarm, stonefarm (separate files).

@@ -50,7 +50,13 @@ enum Resource {
             "sands"),
     DIRT("dirt", "dirt", "DIRT", ToolType.SHOVEL, false,
             mats("DIRT", "GRASS_BLOCK"), mats("DIRT"),
-            "soil", "grass");
+            "soil", "grass"),
+    CANE("sugarcane", "sugar cane", "SUGAR_CANE", ToolType.SHOVEL, false,
+            mats("SUGAR_CANE"), mats("SUGAR_CANE"),
+            "sugar cane", "sugarcane", "reeds", "cane"),
+    COBBLEGEN("cobblegen", "cobblestone from a generator", "COBBLESTONE", ToolType.PICKAXE, true,
+            mats("COBBLESTONE"), mats("COBBLESTONE"),
+            "cobble generator", "generator", "stone farm", "cobblestone farm", "cobblegen");
 
     final String key;
     final String display;
@@ -94,6 +100,14 @@ enum Resource {
             case REDSTONE, DIAMOND -> -58;
             default -> -999;
         };
+    }
+
+    /** Block-level test: a generator only counts the cobblestone that touches both water and lava. */
+    boolean isBlockAt(org.bukkit.block.Block b) {
+        if (!blocks.test(b.getType())) {
+            return false;
+        }
+        return this != COBBLEGEN || Nav.touchesBoth(b);
     }
 
     boolean isBlock(Material m) {

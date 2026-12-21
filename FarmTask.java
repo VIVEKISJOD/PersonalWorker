@@ -27,7 +27,7 @@ final class FarmTask extends Task {
     private enum Phase { FIND, MOVE, WORK, DELIVER }
 
     private static final String[] CROPS = {"wheat", "carrot", "potato", "beetroot", "sugarcane", "cactus", "bamboo",
-            "melon", "pumpkin"};
+            "melon", "pumpkin", "kelp"};
     private static final Set<String> SEEDS = Set.of("WHEAT_SEEDS", "CARROT", "POTATO", "BEETROOT_SEEDS");
 
     final String crop; // "all" or one of CROPS
@@ -64,6 +64,7 @@ final class FarmTask extends Task {
         if (s.startsWith("bamboo")) return "bamboo";
         if (s.startsWith("melon")) return "melon";
         if (s.startsWith("pumpkin")) return "pumpkin";
+        if (s.startsWith("kelp")) return "kelp";
         return null;
     }
 
@@ -103,6 +104,7 @@ final class FarmTask extends Task {
     @Override
     Material icon() {
         Material m = Material.matchMaterial(crop.equals("all") ? "WHEAT" : crop.equals("sugarcane") ? "SUGAR_CANE"
+                : crop.equals("kelp") ? "KELP"
                 : crop.equals("carrot") ? "CARROT" : crop.equals("potato") ? "POTATO"
                 : crop.equals("beetroot") ? "BEETROOT" : crop.toUpperCase(Locale.ROOT));
         return m == null ? Material.WHEAT : m;
@@ -144,6 +146,10 @@ final class FarmTask extends Task {
             case "SUGAR_CANE" -> {
                 return b.getRelative(BlockFace.DOWN).getType() == Material.SUGAR_CANE ? "sugarcane" : null;
             }
+            case "KELP", "KELP_PLANT" -> {
+                String below = b.getRelative(BlockFace.DOWN).getType().name();
+                return below.equals("KELP") || below.equals("KELP_PLANT") ? "kelp" : null;
+            }
             case "CACTUS" -> {
                 return b.getRelative(BlockFace.DOWN).getType() == Material.CACTUS ? "cactus" : null;
             }
@@ -170,7 +176,7 @@ final class FarmTask extends Task {
         String n = m.name();
         return n.equals("WHEAT") || n.equals("CARROTS") || n.equals("POTATOES") || n.equals("BEETROOTS")
                 || n.equals("SUGAR_CANE") || n.equals("CACTUS") || n.equals("BAMBOO") || n.equals("MELON")
-                || n.equals("PUMPKIN");
+                || n.equals("PUMPKIN") || n.equals("KELP") || n.equals("KELP_PLANT");
     }
 
     // ------------------------------------------------------------------ main loop
@@ -231,7 +237,7 @@ final class FarmTask extends Task {
             if (ripeKind(b) == null || !wanted(ripeKind(b))) {
                 continue;
             }
-            Location st = Nav.findStand(b, me, 2);
+            Location st = Nav.findStandReach(b, me, 4, 4.2);
             if (st == null) {
                 continue;
             }
@@ -354,7 +360,7 @@ final class FarmTask extends Task {
         }
         Material cropType = b.getType();
         boolean replant = b.getBlockData() instanceof Ageable && b.getRelative(BlockFace.DOWN).getType() == Material.FARMLAND;
-        b.setType(Material.AIR, true);
+        b.setType(cropType.name().startsWith("KELP") ? Material.WATER : Material.AIR, true);
         for (ItemStack d : drops) {
             Map<Integer, ItemStack> left = w.backpack().addItem(d);
             for (ItemStack l : left.values()) {

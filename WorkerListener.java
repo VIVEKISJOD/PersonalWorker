@@ -1,7 +1,7 @@
 package dev.personalworker;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -36,7 +36,8 @@ final class WorkerListener implements Listener {
         if (prefix == null || prefix.isBlank()) {
             return;
         }
-        String text = PlainTextComponentSerializer.plainText().serialize(e.message()).trim();
+        String text = LegacyComponentSerializer.legacySection().serialize(e.message())
+                .replaceAll("\u00a7.", "").trim();
         String low = text.toLowerCase();
         String pf = prefix.toLowerCase();
         if (!(low.startsWith(pf + ",") || low.startsWith(pf + ":") || low.startsWith(pf + " "))) {

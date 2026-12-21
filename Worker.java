@@ -200,7 +200,6 @@ final class Worker {
     private void afterSpawn() {
         float speed = (float) plugin.getConfig().getDouble("worker.walk-speed", 1.6);
         npc.getNavigator().getDefaultParameters().speedModifier(speed);
-        npc.getNavigator().getDefaultParameters().range((float) plugin.getConfig().getDouble("worker.path-range", 80));
         shownHand = null;
         walkIssued = false;
         walkFails = 0;

@@ -3,7 +3,6 @@ package dev.personalworker;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
-import org.bukkit.block.BlockFace;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -73,11 +72,17 @@ final class Build {
             msg.send(p, "build-too-big", "tier", tier, "w", maxW, "h", maxH, "blocks", maxBlocks);
             return;
         }
-        BlockFace f = p.getFacing();
-        int fx = f.getModX();
-        int fz = f.getModZ();
-        if (fx == 0 && fz == 0) {
-            fz = 1;
+        float yaw = ((p.getLocation().getYaw() % 360) + 360) % 360;
+        int fx = 0;
+        int fz = 0;
+        if (yaw >= 315 || yaw < 45) {
+            fz = 1;      // looking south
+        } else if (yaw < 135) {
+            fx = -1;     // west
+        } else if (yaw < 225) {
+            fz = -1;     // north
+        } else {
+            fx = 1;      // east
         }
         int rot;
         if (fx == 0 && fz < 0) {
@@ -108,8 +113,8 @@ final class Build {
         List<BuildTask.Cell> cells = BuildTask.createCells(plugin, bp, origin, rot);
         Map<Material, Integer> needs = new EnumMap<>(Material.class);
         for (BuildTask.Cell c : cells) {
-            if (c.mat != Material.AIR && pl.getWorld().getType(c.x, c.y, c.z) != c.mat) {
-                needs.merge(c.mat, 1, Integer::sum);
+            if (!BuildTask.isDone(pl.getWorld(), c)) {
+                BuildTask.addNeed(needs, c);
             }
         }
         Pending pd = new Pending();

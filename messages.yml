@@ -161,3 +161,4 @@ build-nothing: "There is no building plan waiting. Use /worker build <design> fi
 build-cancelled: "Building plan cancelled."
 usage-build: "Usage: &b/worker build <design> [small|medium|large|mega] [wood]&7. Designs: {list}"
 say-build-what: "What should I build? Designs: {list}"
+reason-need-item: "I can't make {item} myself. Please put {amount} in my backpack (/worker backpack), then /worker resume."

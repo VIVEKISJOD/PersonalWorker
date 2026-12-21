@@ -1,6 +1,8 @@
 package dev.personalworker;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -19,6 +21,7 @@ final class Blueprint {
     final int sy;
     final int sz;
     private final Material[] cells;
+    private final BlockData[] data;
 
     Blueprint(String name, int sx, int sy, int sz) {
         this.name = name;
@@ -26,6 +29,7 @@ final class Blueprint {
         this.sy = sy;
         this.sz = sz;
         this.cells = new Material[sx * sy * sz];
+        this.data = new BlockData[sx * sy * sz];
     }
 
     private int idx(int x, int y, int z) {
@@ -40,6 +44,18 @@ final class Blueprint {
         if (inside(x, y, z)) {
             cells[idx(x, y, z)] = m;
         }
+    }
+
+    /** A block with extra settings, for example a ladder facing east. */
+    void setData(int x, int y, int z, BlockData d) {
+        if (inside(x, y, z)) {
+            cells[idx(x, y, z)] = d.getMaterial();
+            data[idx(x, y, z)] = d;
+        }
+    }
+
+    BlockData getData(int x, int y, int z) {
+        return inside(x, y, z) ? data[idx(x, y, z)] : null;
     }
 
     Material get(int x, int y, int z) {
@@ -288,6 +304,24 @@ final class Blueprint {
             if (pal == null || layers == null || layers.isEmpty()) {
                 return null;
             }
+            java.util.Map<Character, Object> resolved = new java.util.HashMap<>();
+            for (String key : pal.getKeys(false)) {
+                String value = pal.getString(key);
+                if (key.length() != 1 || value == null) {
+                    continue;
+                }
+                Material pm = Material.matchMaterial(value);
+                if (pm != null && !value.contains("[")) {
+                    resolved.put(key.charAt(0), pm);
+                    continue;
+                }
+                try {
+                    String v = value.contains(":") ? value : "minecraft:" + value.toLowerCase(Locale.ROOT);
+                    resolved.put(key.charAt(0), Bukkit.createBlockData(v));
+                } catch (IllegalArgumentException ex) {
+                    // unknown block: ignored, the cell stays empty
+                }
+            }
             int sy = layers.size();
             int sz = 0;
             int sx = 0;
@@ -323,10 +357,11 @@ final class Blueprint {
                             b.set(x, y, z, Material.AIR);
                             continue;
                         }
-                        String mn = pal.getString(String.valueOf(ch));
-                        Material m = mn == null ? null : Material.matchMaterial(mn);
-                        if (m != null && m.isBlock()) {
+                        Object o = resolved.get(ch);
+                        if (o instanceof Material m && m.isBlock()) {
                             b.set(x, y, z, m);
+                        } else if (o instanceof BlockData bd) {
+                            b.setData(x, y, z, bd);
                         }
                     }
                 }

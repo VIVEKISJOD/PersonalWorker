@@ -254,7 +254,7 @@ final class CollectTask extends Task {
         }
         while (!candidates.isEmpty()) {
             Block b = candidates.pollFirst();
-            if (!resource.isBlock(b.getType()) || isBlacklisted(b)) {
+            if (!resource.isBlockAt(b) || isBlacklisted(b)) {
                 continue;
             }
             Location st = Nav.findStand(b, me, 2);
@@ -298,7 +298,7 @@ final class CollectTask extends Task {
                 for (int y = minY; y <= maxY; y++) {
                     if (resource.isBlock(world.getType(x, y, z))) {
                         Block b = world.getBlockAt(x, y, z);
-                        if (!isBlacklisted(b) && world.getWorldBorder().isInside(b.getLocation())) {
+                        if (resource.isBlockAt(b) && !isBlacklisted(b) && world.getWorldBorder().isInside(b.getLocation())) {
                             found.add(b);
                         }
                     }
@@ -325,6 +325,11 @@ final class CollectTask extends Task {
         Messages msg = w.plugin().messages();
         World world = me.getWorld();
         if (world == null || world.getEnvironment() != World.Environment.NORMAL) {
+            block(w, msg.raw("reason-none-found", "resource", resource.display,
+                    "radius", c.getInt("mining.search-radius", 16)));
+            return;
+        }
+        if (resource == Resource.COBBLEGEN) {
             block(w, msg.raw("reason-none-found", "resource", resource.display,
                     "radius", c.getInt("mining.search-radius", 16)));
             return;
@@ -668,7 +673,7 @@ final class CollectTask extends Task {
             phase = Phase.FIND;
             return;
         }
-        if (!resource.isBlock(target.getType())) {
+        if (!resource.isBlockAt(target)) {
             w.stopMoving();
             phase = Phase.FIND;
             return;
@@ -719,7 +724,7 @@ final class CollectTask extends Task {
     }
 
     private void mine(Worker w, double work, int slot) {
-        if (target == null || (tunnelTarget ? target.getType().isAir() : !resource.isBlock(target.getType()))) {
+        if (target == null || (tunnelTarget ? target.getType().isAir() : !resource.isBlockAt(target))) {
             tunnelTarget = false;
             phase = afterMine();
             return;
@@ -760,7 +765,7 @@ final class CollectTask extends Task {
                 }
                 return;
             }
-            if (c.getBoolean("mining.avoid-liquids", true) && Nav.touchesLiquid(target)) {
+            if (c.getBoolean("mining.avoid-liquids", true) && resource != Resource.COBBLEGEN && Nav.touchesLiquid(target)) {
                 blacklist(w, target);
                 boolean wasTunnel = tunnelTarget;
                 tunnelTarget = false;

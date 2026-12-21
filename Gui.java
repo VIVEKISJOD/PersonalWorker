@@ -136,7 +136,7 @@ final class Gui {
                             "&eRight-click: &7urgent (do it first)",
                             "&8Exact amounts: /worker collect " + r.key + " <amount>")));
         }
-        inv.setItem(12, icon(Material.WHEAT, "&fFarm all crops",
+        inv.setItem(14, icon(Material.WHEAT, "&fFarm all crops",
                 List.of("&7Harvest ripe crops, replant,", "&7cut sugar cane, melons, pumpkins.", "&eClick: add to queue")));
         inv.setItem(SLOT_BACK, icon(Material.ARROW, "&7Back", List.of()));
     }
@@ -243,7 +243,7 @@ final class Gui {
             return;
         }
         Resource[] all = Resource.values();
-        if (slot == 12) {
+        if (slot == 14) {
             Actions.addFarm(p, w, "all");
             return;
         }
