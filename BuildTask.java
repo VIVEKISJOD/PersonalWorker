@@ -467,7 +467,7 @@ final class BuildTask extends Task {
             }
             return true;
         }
-        if (!cur.isAir() && !cur.isLiquid()) {
+        if (!cur.isAir() && !b.isLiquid()) {
             if (cur.getHardness() < 0) {
                 skipped++;
                 return true;
